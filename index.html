@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' http: https:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="theme-color" content="#0d6efd">
     <link rel="manifest" href="manifest.json">
     <title>Finanzas Personales 2026</title>
@@ -650,26 +651,6 @@
     <script src="src/ai-providers.js"></script>
     <script src="src/boot.js"></script>
     <script src="app.js"></script>
-    <script>
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js').then(reg => {
-                // Chequear actualizaciones cada vez que se carga la página
-                reg.update();
-                // Cuando haya un nuevo SW, recargar automáticamente
-                reg.addEventListener('updatefound', () => {
-                    const newWorker = reg.installing;
-                    newWorker.addEventListener('statechange', () => {
-                        if (newWorker.state === 'activated') {
-                            window.location.reload();
-                        }
-                    });
-                });
-            });
-        }
-        // Inicializar container de toasts
-        document.addEventListener('DOMContentLoaded', () => {
-            window.toast.initToastContainer();
-        });
-    </script>
+    <script src="src/bootstrap-ui.js"></script>
 </body>
 </html>

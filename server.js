@@ -28,6 +28,14 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    // Solo desarrollo: no servir archivos ocultos (.git, .env) ni dependencias
+    const hiddenSegment = relativePath.split(path.sep).some(seg => seg.startsWith('.') || seg === 'node_modules');
+    if (hiddenSegment) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden');
+        return;
+    }
+
     fs.readFile(safePath, (err, data) => {
         if (err) {
             res.writeHead(404, { 'Content-Type': 'text/plain' });

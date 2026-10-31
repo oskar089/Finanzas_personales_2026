@@ -365,6 +365,7 @@ describe('claudeFetch()', () => {
         expect(url).toBe('https://api.anthropic.com/v1/messages');
         expect(opts.headers['x-api-key']).toBe('claude-key');
         expect(opts.headers['anthropic-version']).toBe('2023-06-01');
+        expect(opts.headers['anthropic-dangerous-direct-browser-access']).toBe('true');
 
         const body = JSON.parse(opts.body);
         expect(body.model).toBe('claude-sonnet-4-20250514');

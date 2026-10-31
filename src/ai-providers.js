@@ -217,7 +217,9 @@ async function claudeFetch(settings, messages, opts = {}) {
     const headers = {
         'Content-Type': 'application/json',
         'x-api-key': settings.apiKey,
-        'anthropic-version': '2023-06-01'
+        'anthropic-version': '2023-06-01',
+        // Requerido por Anthropic para llamadas directas desde el navegador (CORS)
+        'anthropic-dangerous-direct-browser-access': 'true'
     };
 
     const body = {

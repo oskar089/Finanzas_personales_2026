@@ -5,7 +5,7 @@
 // Cache-first para CDN (no cambian y tienen SRI).
 // =====================================================================
 
-const CACHE_NAME = 'finanzas-v8';
+const CACHE_NAME = 'finanzas-v9';
 // Rutas relativas: en GitHub Pages el sitio se sirve en un subpath
 // (https://<user>.github.io/<repo>/), y los assets absolutos con "/" romperían.
 const ASSETS = [
@@ -20,6 +20,7 @@ const ASSETS = [
     './src/cloud-sync.js',
     './src/toast.js',
     './src/ai-providers.js',
+    './src/bootstrap-ui.js',
     './manifest.json',
     './icons/icon-192x192.svg',
     './icons/icon-512x512.svg',
@@ -80,11 +81,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
         fetch(event.request)
             .then(response => {
-                // Actualizar cache con la versión más nueva
-                const clone = response.clone();
-                caches.open(CACHE_NAME).then(cache => {
-                    cache.put(event.request, clone);
-                });
+                // Actualizar cache solo con respuestas válidas (nunca 404/500)
+                if (response.ok) {
+                    const clone = response.clone();
+                    caches.open(CACHE_NAME).then(cache => {
+                        cache.put(event.request, clone);
+                    });
+                }
                 return response;
             })
             .catch(() => caches.match(event.request))

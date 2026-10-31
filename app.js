@@ -1668,10 +1668,10 @@ function renderRecurring() {
                     <h6 class="mb-1">${escapeHTML(r.descripcion)}</h6>
                     <small class="text-muted">${escapeHTML(r.categoria)} • Día ${r.diaMes} • ${fmt(r.monto)}</small>
                     <div class="btn-group btn-group-sm mt-2 w-100">
-                        <button type="button" class="btn btn-outline-secondary toggle-recurring" data-id="${r.id}" data-activo="${r.activo}">
+                        <button type="button" class="btn btn-outline-secondary toggle-recurring" data-id="${escapeHTML(r.id)}" data-activo="${r.activo}">
                             ${r.activo ? 'Pausar' : 'Activar'}
                         </button>
-                        <button type="button" class="btn btn-outline-danger delete-recurring" data-id="${r.id}">
+                        <button type="button" class="btn btn-outline-danger delete-recurring" data-id="${escapeHTML(r.id)}">
                             Eliminar
                         </button>
                     </div>
