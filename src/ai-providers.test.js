@@ -187,6 +187,20 @@ describe('getActiveProvider()', () => {
 // -------------------------------------------------------------------
 // openaiCompatibleFetch() — local provider
 // -------------------------------------------------------------------
+describe('isValidHttpUrl()', () => {
+    it('accepts http and https URLs', () => {
+        expect(aiProviders.isValidHttpUrl('http://localhost:11434')).toBe(true);
+        expect(aiProviders.isValidHttpUrl('https://api.openai.com')).toBe(true);
+    });
+
+    it('rejects empty values, other protocols and malformed URLs', () => {
+        expect(aiProviders.isValidHttpUrl('')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('ftp://example.com')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('javascript:alert(1)')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('not a url')).toBe(false);
+    });
+});
+
 describe('openaiCompatibleFetch()', () => {
     it('POSTs to /v1/chat/completions with correct body for local', async () => {
         const fetchFn = mockFetch({
@@ -243,7 +257,7 @@ describe('openaiCompatibleFetch()', () => {
 
         await expect(
             aiProviders.openaiCompatibleFetch(defaultSettings, sampleMessages)
-        ).rejects.toThrow('OpenAI-compatible request failed: 401 Unauthorized');
+        ).rejects.toThrow('Falló la petición a OpenAI (compatible): 401 Unauthorized');
     });
 });
 
@@ -341,7 +355,7 @@ describe('geminiFetch()', () => {
 
         await expect(
             aiProviders.geminiFetch(geminiSettings, sampleMessages)
-        ).rejects.toThrow('Gemini request failed: 403 Forbidden');
+        ).rejects.toThrow('Falló la petición a Gemini: 403 Forbidden');
     });
 });
 
@@ -395,7 +409,7 @@ describe('claudeFetch()', () => {
 
         await expect(
             aiProviders.claudeFetch(claudeSettings, sampleMessages)
-        ).rejects.toThrow('Claude request failed: 401 Unauthorized');
+        ).rejects.toThrow('Falló la petición a Claude: 401 Unauthorized');
     });
 });
 
@@ -457,7 +471,7 @@ describe('chatCompletion() routing', () => {
 
         await expect(
             aiProviders.chatCompletion(sampleMessages)
-        ).rejects.toThrow('Unknown provider: unknown');
+        ).rejects.toThrow('Proveedor desconocido: unknown');
     });
 });
 

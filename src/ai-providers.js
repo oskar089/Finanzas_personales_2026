@@ -1,35 +1,39 @@
 // =====================================================================
-// FINANZAS PERSONALES 2026 - AI Provider Adapters
+// FINANZAS PERSONALES 2026 - Adaptadores de proveedores de IA
 // =====================================================================
-// Unified adapter layer for multi-provider AI chat completion.
-// All providers normalize to OpenAI chat format internally.
+// Capa unificada de adaptadores para chat con múltiples proveedores de IA.
+// Internamente todos los proveedores se normalizan al formato de chat de OpenAI.
 // API: chatCompletion(), discoverModels(), testConnection(), getActiveProvider()
 // =====================================================================
 
-// --- Provider config map -----------------------------------------------
+// --- Mapa de configuración de proveedores -----------------------------------------------
 
 const PROVIDERS = {
     local: {
         name: 'Local (OpenAI-compatible)',
         baseUrl: 'http://localhost:11434',
+        defaultModel: 'gemma3:4b',
         chatEndpoint: '/v1/chat/completions',
         modelsEndpoint: '/v1/models'
     },
     openai: {
         name: 'OpenAI',
         baseUrl: 'https://api.openai.com',
+        defaultModel: 'gpt-4o',
         chatEndpoint: '/v1/chat/completions',
         modelsEndpoint: '/v1/models'
     },
     gemini: {
         name: 'Google Gemini',
         baseUrl: 'https://generativelanguage.googleapis.com',
+        defaultModel: 'gemini-2.0-flash',
         chatEndpoint: null,
         modelsEndpoint: null
     },
     claude: {
         name: 'Claude',
         baseUrl: 'https://api.anthropic.com',
+        defaultModel: 'claude-sonnet-4-20250514',
         chatEndpoint: '/v1/messages',
         modelsEndpoint: null
     }
@@ -37,12 +41,12 @@ const PROVIDERS = {
 
 const DEFAULT_SETTINGS = {
     provider: 'local',
-    baseUrl: 'http://localhost:11434',
+    baseUrl: PROVIDERS.local.baseUrl,
     apiKey: '',
-    model: 'gemma3:4b'
+    model: PROVIDERS.local.defaultModel
 };
 
-// --- Storage dependency (injected or auto-resolved) ---------------------
+// --- Dependencia de storage (inyectada o resuelta automáticamente) ---------------------
 
 let _storage = null;
 
@@ -56,7 +60,7 @@ function getStorage() {
     return _storage;
 }
 
-// --- Core: getActiveProvider -------------------------------------------
+// --- Núcleo: getActiveProvider -------------------------------------------
 
 async function getActiveProvider() {
     const storage = getStorage();
@@ -106,15 +110,15 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
     }
 }
 
-// --- Adapter: OpenAI-compatible (local + openai) -----------------------
+// --- Adaptador: compatible con OpenAI (local + openai) -----------------------
 
 async function openaiCompatibleFetch(settings, messages, opts = {}) {
     const { temperature = 0.3, max_tokens = 500, timeout = DEFAULT_TIMEOUT_MS } = opts;
-    const url = `${settings.baseUrl}/v1/chat/completions`;
-    const headers = { 'Content-Type': 'application/json' };
-    if (settings.apiKey) {
-        headers['Authorization'] = `Bearer ${settings.apiKey}`;
-    }
+    const url = `${settings.baseUrl}${PROVIDERS[settings.provider]?.chatEndpoint || PROVIDERS.local.chatEndpoint}`;
+    const headers = {
+        'Content-Type': 'application/json',
+        ...(settings.apiKey ? { 'Authorization': `Bearer ${settings.apiKey}` } : {})
+    };
 
     const body = {
         model: settings.model,
@@ -132,29 +136,25 @@ async function openaiCompatibleFetch(settings, messages, opts = {}) {
     }, timeout);
 
     if (!res.ok) {
-        throw new Error(`OpenAI-compatible request failed: ${res.status} ${res.statusText}`);
+        throw new Error(`Falló la petición a OpenAI (compatible): ${res.status} ${res.statusText}`);
     }
 
     const data = await res.json();
     return { text: data.choices[0].message.content };
 }
 
-// --- Adapter: Gemini ---------------------------------------------------
+// --- Adaptador: Gemini ---------------------------------------------------
 
 function geminiTranslateMessages(messages) {
-    const contents = [];
-    let systemInstruction = null;
-
-    for (const msg of messages) {
-        if (msg.role === 'system') {
-            systemInstruction = { parts: [{ text: msg.content }] };
-        } else {
-            contents.push({
-                role: msg.role === 'assistant' ? 'model' : 'user',
-                parts: [{ text: msg.content }]
-            });
-        }
-    }
+    // Si hay varios mensajes de sistema, gana el último.
+    const systemMessage = messages.filter(msg => msg.role === 'system').pop();
+    const systemInstruction = systemMessage ? { parts: [{ text: systemMessage.content }] } : null;
+    const contents = messages
+        .filter(msg => msg.role !== 'system')
+        .map(msg => ({
+            role: msg.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: msg.content }]
+        }));
 
     return { contents, systemInstruction };
 }
@@ -170,12 +170,9 @@ async function geminiFetch(settings, messages, opts = {}) {
         generationConfig: {
             temperature,
             maxOutputTokens: max_tokens
-        }
+        },
+        ...(systemInstruction ? { systemInstruction } : {})
     };
-
-    if (systemInstruction) {
-        body.systemInstruction = systemInstruction;
-    }
 
     const res = await fetchWithTimeout(url, {
         method: 'POST',
@@ -190,7 +187,7 @@ async function geminiFetch(settings, messages, opts = {}) {
     }, timeout);
 
     if (!res.ok) {
-        throw new Error(`Gemini request failed: ${res.status} ${res.statusText}`);
+        throw new Error(`Falló la petición a Gemini: ${res.status} ${res.statusText}`);
     }
 
     const data = await res.json();
@@ -198,21 +195,17 @@ async function geminiFetch(settings, messages, opts = {}) {
     return { text };
 }
 
-// --- Adapter: Claude ---------------------------------------------------
+// --- Adaptador: Claude ---------------------------------------------------
 
 async function claudeFetch(settings, messages, opts = {}) {
     const { temperature = 0.3, max_tokens = 500, timeout = DEFAULT_TIMEOUT_MS } = opts;
 
-    let systemPrompt = null;
-    const claudeMessages = [];
-
-    for (const msg of messages) {
-        if (msg.role === 'system') {
-            systemPrompt = msg.content;
-        } else {
-            claudeMessages.push({ role: msg.role, content: msg.content });
-        }
-    }
+    // Si hay varios mensajes de sistema, gana el último.
+    const systemMessage = messages.filter(msg => msg.role === 'system').pop();
+    const systemPrompt = systemMessage ? systemMessage.content : null;
+    const claudeMessages = messages
+        .filter(msg => msg.role !== 'system')
+        .map(msg => ({ role: msg.role, content: msg.content }));
 
     const headers = {
         'Content-Type': 'application/json',
@@ -226,14 +219,11 @@ async function claudeFetch(settings, messages, opts = {}) {
         model: settings.model,
         messages: claudeMessages,
         max_tokens,
-        temperature
+        temperature,
+        ...(systemPrompt ? { system: systemPrompt } : {})
     };
 
-    if (systemPrompt) {
-        body.system = systemPrompt;
-    }
-
-    const res = await fetchWithTimeout(`${settings.baseUrl}/v1/messages`, {
+    const res = await fetchWithTimeout(`${settings.baseUrl}${PROVIDERS.claude.chatEndpoint}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -241,7 +231,7 @@ async function claudeFetch(settings, messages, opts = {}) {
     }, timeout);
 
     if (!res.ok) {
-        throw new Error(`Claude request failed: ${res.status} ${res.statusText}`);
+        throw new Error(`Falló la petición a Claude: ${res.status} ${res.statusText}`);
     }
 
     const data = await res.json();
@@ -249,7 +239,7 @@ async function claudeFetch(settings, messages, opts = {}) {
     return { text };
 }
 
-// --- Internal: dispatch with explicit settings -------------------------
+// --- Interno: despacho con ajustes explícitos -------------------------
 
 async function _dispatchWithSettings(settings, messages, opts) {
     switch (settings.provider) {
@@ -261,18 +251,18 @@ async function _dispatchWithSettings(settings, messages, opts) {
         case 'claude':
             return claudeFetch(settings, messages, opts);
         default:
-            throw new Error(`Unknown provider: ${settings.provider}`);
+            throw new Error(`Proveedor desconocido: ${settings.provider}`);
     }
 }
 
-// --- Public: chatCompletion --------------------------------------------
+// --- Público: chatCompletion --------------------------------------------
 
 async function chatCompletion(messages, opts = {}) {
     const settings = await getActiveProvider();
     return _dispatchWithSettings(settings, messages, opts);
 }
 
-// --- Public: discoverModels --------------------------------------------
+// --- Público: discoverModels --------------------------------------------
 
 async function discoverModels(settings) {
     const providerConfig = PROVIDERS[settings.provider];
@@ -282,10 +272,7 @@ async function discoverModels(settings) {
 
     try {
         const url = `${settings.baseUrl}${providerConfig.modelsEndpoint}`;
-        const headers = {};
-        if (settings.apiKey) {
-            headers['Authorization'] = `Bearer ${settings.apiKey}`;
-        }
+        const headers = settings.apiKey ? { 'Authorization': `Bearer ${settings.apiKey}` } : {};
 
         const res = await fetchWithTimeout(url, { headers }, 8000);
         if (!res.ok) return [];
@@ -298,7 +285,7 @@ async function discoverModels(settings) {
     }
 }
 
-// --- Public: testConnection --------------------------------------------
+// --- Público: testConnection --------------------------------------------
 
 async function testConnection(settings) {
     try {
@@ -310,7 +297,17 @@ async function testConnection(settings) {
     }
 }
 
-// --- Exports ------------------------------------------------------------
+// Pura: valida que un valor sea una URL http(s) bien formada.
+function isValidHttpUrl(value) {
+    try {
+        const { protocol } = new URL(value);
+        return protocol === 'http:' || protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+// --- Exportaciones ------------------------------------------------------------
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -325,7 +322,8 @@ if (typeof module !== 'undefined' && module.exports) {
         geminiFetch,
         claudeFetch,
         discoverModels,
-        testConnection
+        testConnection,
+        isValidHttpUrl
     };
 }
 
@@ -336,6 +334,7 @@ if (typeof window !== 'undefined') {
         getActiveProvider,
         chatCompletion,
         discoverModels,
-        testConnection
+        testConnection,
+        isValidHttpUrl
     };
 }

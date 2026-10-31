@@ -570,10 +570,20 @@
                             <input type="password" id="unlockPassphrase" class="form-control" required autocomplete="current-password">
                         </div>
                     </div>
+                    <div id="passphraseResetPanel" class="alert alert-danger small d-none">
+                        <p class="mb-2"><strong>Esto borra TODOS tus datos de este navegador</strong> (movimientos, presupuestos, categorías, ajustes de IA) y no se puede deshacer. Si tenés un backup (.fpkg o Excel), podrás importarlo después.</p>
+                        <label for="resetConfirmText" class="form-label mb-1">Escribí BORRAR para confirmar</label>
+                        <input type="text" id="resetConfirmText" class="form-control form-control-sm mb-2" autocomplete="off">
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-danger btn-sm" id="btnConfirmReset" disabled>Borrar todo y empezar de cero</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnCancelReset">Cancelar</button>
+                        </div>
+                    </div>
                     <div id="passphraseError" class="text-danger small mb-2" role="alert"></div>
                     <div class="alert alert-warning small mb-0">⚠️ Si perdés la contraseña, tus datos son irrecuperables. Exportá regularmente a Excel (📥 Exportar) como respaldo.</div>
                 </div>
                 <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-danger d-none" id="btnForgotPassphrase">Olvidé mi contraseña</button>
                     <button type="button" class="btn btn-outline-secondary d-none" id="btnOpenChangePassphrase">🔑 Cambiar contraseña</button>
                     <button type="button" class="btn btn-primary d-none" id="btnUnlock">Desbloquear</button>
                     <button type="button" class="btn btn-primary" id="btnSetPassphrase">Configurar</button>
@@ -642,6 +652,62 @@
     </div>
 
     <!-- Bootstrap 5.3 JS bundle (popper included) -->
+    <!-- Overlay de bloqueo durante la importación de un backup: lo muestra src/cloud-sync.js -->
+    <div id="backupImportLock" class="d-none position-fixed top-0 start-0 end-0 bottom-0 bg-body-tertiary align-items-center justify-content-center text-center p-4 backup-import-lock" role="status" aria-live="polite">
+        <div>
+            <h2 id="backupImportLockTitle" class="h4 mb-3"></h2>
+            <p id="backupImportLockDetail" class="text-muted mb-0"></p>
+            <button type="button" id="backupImportReload" class="btn btn-primary mt-3 d-none">Recargar y desbloquear</button>
+        </div>
+    </div>
+
+    <!-- Plantilla del formulario "Nuevo recurrente": se clona desde JS (la estructura vive en el HTML) -->
+    <template id="recurringFormTemplate">
+        <div class="col-12 recurring-form">
+            <div class="card p-3">
+                <h6 class="mb-3">Nuevo recurrente</h6>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="tipo">Tipo</label>
+                        <select class="form-select rec-tipo" data-control="tipo">
+                            <option value="expense">💸 Gasto</option>
+                            <option value="income">💰 Ingreso</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="monto">Monto</label>
+                        <div class="input-group">
+                            <span class="input-group-text">€</span>
+                            <input type="number" class="form-control rec-monto" data-control="monto" step="0.01" min="0" required>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="categoria">Categoría</label>
+                        <select class="form-select rec-categoria" data-control="categoria" required>
+                            <option value="">Seleccioná...</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="descripcion">Descripción</label>
+                        <input type="text" class="form-control rec-descripcion" data-control="descripcion" maxlength="100" required placeholder="Ej: Alquiler, Netflix, Sueldo">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="diaMes">Día del mes (1-31)</label>
+                        <input type="number" class="form-control rec-diaMes" data-control="diaMes" min="1" max="31" value="1" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" data-for="fechaInicio">Fecha inicio</label>
+                        <input type="month" class="form-control rec-fechaInicio" data-control="fechaInicio" required>
+                    </div>
+                    <div class="col-12">
+                        <button type="button" class="btn btn-primary save-recurring">Guardar</button>
+                        <button type="button" class="btn btn-secondary cancel-recurring">Cancelar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
     <script src="src/finance.js"></script>
     <script src="src/crypto.js"></script>

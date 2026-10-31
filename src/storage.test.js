@@ -1631,3 +1631,30 @@ describe('storage.* fail-closed en lectura (StorageReadError)', () => {
         }
     });
 });
+
+// -------------------------------------------------------------------
+// storage.wipeAll() — reinicio destructivo cuando se olvida la contraseña
+// -------------------------------------------------------------------
+describe('storage.wipeAll()', () => {
+    it('borra datos, clave y espejos de localStorage y deja la app lista para un nuevo setup', { timeout: 30000 }, async () => {
+        await storage.save([
+            { id: 'w1', tipo: 'expense', monto: 10, categoria: 'Comida', descripcion: 'Cena', fecha: '2026-08-01' }
+        ]);
+        localStorage.setItem('finanzas:dark-mode', 'dark');
+        localStorage.setItem('finanzas:recovery-warned', '1');
+        expect(await storage.hasEncryptionKey()).toBe(true);
+
+        await storage.wipeAll();
+
+        expect(await storage.hasEncryptionKey()).toBe(false);
+        expect(localStorage.getItem('finanzas:gastos:v1')).toBeNull();
+        expect(localStorage.getItem('finanzas:crypto-meta:v1')).toBeNull();
+        expect(localStorage.getItem('finanzas:recovery-warned')).toBeNull();
+        // Preferencias no sensibles se conservan
+        expect(localStorage.getItem('finanzas:dark-mode')).toBe('dark');
+
+        // Tras el wipe se puede configurar una contraseña nueva y los datos viejos no existen
+        await storage.initKey('nueva-clave-1234');
+        expect(await storage.load()).toEqual([]);
+    });
+});

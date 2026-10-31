@@ -61,7 +61,7 @@ function getCustomCategoryNames() {
     return customCategories.map(c => c.nombre);
 }
 
-// Single source for every category surface: defaults + user-defined.
+// Única fuente de categorías: predefinidas + personalizadas.
 function getMergedCategories() {
     return mergeCategories(getAllCategories(), getCustomCategoryNames());
 }
@@ -84,7 +84,7 @@ async function persistCustomCategories(next) {
     }
 }
 
-// --- AI Settings --------------------------------------------------
+// --- Ajustes de IA --------------------------------------------------
 
 async function loadAiSettingsFromStorage() {
     try {
@@ -148,8 +148,8 @@ function renderCustomCategoryGroup(tipo) {
     return items.map(c => `
         <span class="badge text-bg-secondary me-1 mb-1 d-inline-flex align-items-center gap-1">
             ${escapeHTML(c.nombre)}
-            <button type="button" class="btn-close btn-close-white btn-sm p-0"
-                style="font-size:.55em" aria-label="Eliminar ${escapeHTML(c.nombre)}"
+            <button type="button" class="btn-close btn-close-white btn-sm p-0 btn-close-xs"
+                 aria-label="Eliminar ${escapeHTML(c.nombre)}"
                 data-delete-category="${escapeHTML(c.nombre)}"></button>
         </span>
     `).join('');
@@ -221,7 +221,7 @@ async function deleteCustomCategory(nombre) {
 }
 
 function refreshAfterCategoryChange() {
-    // Repopulate every category surface (form datalist, filters, table inline datalists).
+    // Repoblar todas las superficies de categorías (datalist del formulario, filtros, datalists inline de la tabla).
     renderCategories();
     render();
 }
@@ -232,26 +232,32 @@ function setupManageCategoriesModal() {
 
     modalEl.addEventListener('shown.bs.modal', renderManageCategoriesModal);
 
-    document.getElementById('btnAddCustomCat').addEventListener('click', () => {
+    function handleBtnAddCustomCatClick() {
         addCustomCategory();
-    });
+    }
+
+    document.getElementById('btnAddCustomCat').addEventListener('click', handleBtnAddCustomCatClick);
 
     // Enter en el input también agrega
-    document.getElementById('newCatName').addEventListener('keydown', (e) => {
+    function handleNewCatNameKeydown(e) {
         if (e.key === 'Enter') {
             e.preventDefault();
             addCustomCategory();
         }
-    });
+    }
+
+    document.getElementById('newCatName').addEventListener('keydown', handleNewCatNameKeydown);
 
     // Delegación de eventos para los botones eliminar
+    function handleCustomCategoryListClick(e) {
+        const btn = e.target.closest('[data-delete-category]');
+        if (btn) {
+            deleteCustomCategory(btn.getAttribute('data-delete-category'));
+        }
+    }
+
     ['customExpenseCats', 'customIncomeCats'].forEach(id => {
-        document.getElementById(id).addEventListener('click', (e) => {
-            const btn = e.target.closest('[data-delete-category]');
-            if (btn) {
-                deleteCustomCategory(btn.getAttribute('data-delete-category'));
-            }
-        });
+        document.getElementById(id).addEventListener('click', handleCustomCategoryListClick);
     });
 }
 
@@ -275,13 +281,12 @@ function setupAiSettingsModal() {
     const btnToggleKey = document.getElementById('btnToggleApiKey');
     const privacyNotice = document.getElementById('aiPrivacyNotice');
 
-    // Default values per provider
-    const PROVIDER_DEFAULTS = {
-        local: { baseUrl: 'http://localhost:11434', apiKey: '', model: 'gemma3:4b' },
-        openai: { baseUrl: 'https://api.openai.com', apiKey: '', model: 'gpt-4o' },
-        gemini: { baseUrl: 'https://generativelanguage.googleapis.com', apiKey: '', model: 'gemini-2.0-flash' },
-        claude: { baseUrl: 'https://api.anthropic.com', apiKey: '', model: 'claude-sonnet-4-20250514' }
-    };
+    const INVALID_BASE_URL_MESSAGE = 'La URL base no es válida (debe empezar con http:// o https://).';
+
+    // Valores por defecto de cada proveedor
+    const PROVIDER_DEFAULTS = Object.fromEntries(
+        Object.entries(aiProviders.PROVIDERS).map(([key, provider]) => [key, { baseUrl: provider.baseUrl, apiKey: '', model: provider.defaultModel }])
+    );
 
     function updateFieldVisibility() {
         const provider = providerSelect.value;
@@ -302,8 +307,8 @@ function setupAiSettingsModal() {
         btnDiscover.classList.toggle('d-none', !hasModelsEndpoint);
     }
 
-    // Populate modal from saved settings
-    modalEl.addEventListener('shown.bs.modal', async () => {
+    // Poblar el modal con los ajustes guardados
+    async function handleAiSettingsModalShown() {
         statusEl.textContent = '';
         modelListEl.innerHTML = '';
 
@@ -315,10 +320,12 @@ function setupAiSettingsModal() {
         modelInput.value = settings.model || PROVIDER_DEFAULTS[provider].model || '';
 
         updateFieldVisibility();
-    });
+    }
 
-    // Provider change: update defaults and visibility
-    providerSelect.addEventListener('change', () => {
+    modalEl.addEventListener('shown.bs.modal', handleAiSettingsModalShown);
+
+    // Cambio de proveedor: actualizar valores por defecto y visibilidad
+    function handleProviderSelectChange() {
         const provider = providerSelect.value;
         const defaults = PROVIDER_DEFAULTS[provider];
         baseUrlInput.value = defaults.baseUrl;
@@ -327,22 +334,31 @@ function setupAiSettingsModal() {
         modelListEl.innerHTML = '';
         statusEl.textContent = '';
         updateFieldVisibility();
-    });
+    }
 
-    // Toggle API key visibility
-    btnToggleKey.addEventListener('click', () => {
+    providerSelect.addEventListener('change', handleProviderSelectChange);
+
+    // Mostrar/ocultar la API key
+    function handleBtnToggleKeyClick() {
         const isPassword = apiKeyInput.type === 'password';
         apiKeyInput.type = isPassword ? 'text' : 'password';
         btnToggleKey.textContent = isPassword ? '🙈' : '👁️';
-    });
+    }
 
-    // Discover models
-    btnDiscover.addEventListener('click', async () => {
+    btnToggleKey.addEventListener('click', handleBtnToggleKeyClick);
+
+    // Descubrir modelos
+    async function handleDiscoverModels() {
         const settings = {
             provider: providerSelect.value,
             baseUrl: baseUrlInput.value.trim(),
             apiKey: apiKeyInput.value.trim()
         };
+
+        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+            modelListEl.innerHTML = `<small class="text-danger">${INVALID_BASE_URL_MESSAGE}</small>`;
+            return;
+        }
 
         btnDiscover.disabled = true;
         btnDiscover.textContent = '⏳';
@@ -363,24 +379,34 @@ function setupAiSettingsModal() {
             btnDiscover.disabled = false;
             btnDiscover.textContent = '🔍';
         }
-    });
+    }
 
-    // Delegate model selection clicks
-    modelListEl.addEventListener('click', (e) => {
+    btnDiscover.addEventListener('click', handleDiscoverModels);
+
+    // Delegar los clicks de selección de modelo
+    function handleModelListElClick(e) {
         const btn = e.target.closest('.btn-select-model');
         if (btn) {
             modelInput.value = btn.dataset.model;
         }
-    });
+    }
 
-    // Test connection
-    btnTest.addEventListener('click', async () => {
+    modelListEl.addEventListener('click', handleModelListElClick);
+
+    // Probar conexión
+    async function handleTestConnection() {
         const settings = {
             provider: providerSelect.value,
             baseUrl: baseUrlInput.value.trim(),
             apiKey: apiKeyInput.value.trim(),
             model: modelInput.value.trim()
         };
+
+        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+            statusEl.textContent = `✗ ${INVALID_BASE_URL_MESSAGE}`;
+            statusEl.className = 'small text-danger';
+            return;
+        }
 
         btnTest.disabled = true;
         statusEl.textContent = 'Probando...';
@@ -401,10 +427,12 @@ function setupAiSettingsModal() {
         } finally {
             btnTest.disabled = false;
         }
-    });
+    }
 
-    // Save settings
-    btnSave.addEventListener('click', async () => {
+    btnTest.addEventListener('click', handleTestConnection);
+
+    // Guardar ajustes
+    async function handleSaveAiSettings() {
         const settings = {
             provider: providerSelect.value,
             baseUrl: baseUrlInput.value.trim(),
@@ -412,6 +440,10 @@ function setupAiSettingsModal() {
             model: modelInput.value.trim()
         };
 
+        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+            toast.showWarning(INVALID_BASE_URL_MESSAGE);
+            return;
+        }
         if (!settings.model) {
             toast.showWarning('Ingresá un nombre de modelo.');
             return;
@@ -427,7 +459,9 @@ function setupAiSettingsModal() {
         aiSettings = settings;
         bootstrap.Modal.getInstance(modalEl).hide();
         toast.showSuccess('Configuración de IA guardada.');
-    });
+    }
+
+    btnSave.addEventListener('click', handleSaveAiSettings);
 }
 
 // --- Modal configurar moneda de visualización ----------------------
@@ -444,6 +478,8 @@ function setupCurrencySettingsModal() {
     // Record de la última vez que se guardó una tasa por código, para
     // repoblar el campo rate al cambiar de moneda sin haber guardado.
     let lastRates = {};
+    // Tasas ya persistidas: lastRates puede incluir tasas traídas que el usuario no confirmó.
+    let savedRates = {};
 
     // Sincroniza el estado del input de tasa y del botón "Actualizar tasas"
     // según la moneda seleccionada: EUR (base, sin tasa) oculta/deshabilita ambos.
@@ -451,7 +487,7 @@ function setupCurrencySettingsModal() {
         const isEUR = currencySelect.value === 'EUR';
         rateInput.disabled = isEUR;
         btnFetch.disabled = isEUR;
-        btnFetch.style.display = isEUR ? 'none' : '';
+        btnFetch.classList.toggle('d-none', isEUR);
     }
 
     // Trae la tasa live EUR → moneda desde Frankfurter. Rechaza (lanza) ante
@@ -475,7 +511,7 @@ function setupCurrencySettingsModal() {
 
     // Prefill desde la config activa al abrir; carga además el último
     // conjunto de tasas guardadas para repoblar al alternar moneda.
-    modalEl.addEventListener('shown.bs.modal', async () => {
+    async function handleCurrencyModalShown() {
         const active = getActiveFormat();
         try {
             const saved = await storage.loadCurrencySettings();
@@ -483,6 +519,7 @@ function setupCurrencySettingsModal() {
         } catch {
             lastRates = {};
         }
+        savedRates = lastRates;
 
         currencySelect.value = active.displayCurrency;
         if (active.displayCurrency === 'EUR') {
@@ -494,10 +531,12 @@ function setupCurrencySettingsModal() {
             rateInput.placeholder = '1 EUR = X';
         }
         updateRateControls();
-    });
+    }
+
+    modalEl.addEventListener('shown.bs.modal', handleCurrencyModalShown);
 
     // Cambio de moneda: repoblar la tasa desde el último valor conocido.
-    currencySelect.addEventListener('change', () => {
+    function handleCurrencySelectChange() {
         const code = currencySelect.value;
         if (code === 'EUR') {
             rateInput.value = '';
@@ -506,11 +545,13 @@ function setupCurrencySettingsModal() {
             rateInput.value = (last && last > 0) ? last : '';
         }
         updateRateControls();
-    });
+    }
+
+    currencySelect.addEventListener('change', handleCurrencySelectChange);
 
     // "Actualizar tasas": precarga la tasa live como valor EDITABLE. Nunca
     // persiste ni bloquea: en caso de fallo muestra error y conserva lo manual.
-    btnFetch.addEventListener('click', async () => {
+    async function handleFetchLiveRate() {
         const code = currencySelect.value;
         if (code === 'EUR') return; // guardia: EUR no tiene tasa
 
@@ -521,7 +562,7 @@ function setupCurrencySettingsModal() {
             const rate = await fetchLiveRate(code);
             if (!(rate > 0)) throw new Error('tasa inválida');
             rateInput.value = rate;
-            lastRates[code] = rate;
+            lastRates = { ...lastRates, [code]: rate };
             toast.showSuccess('Tasa actualizada: 1 EUR = ' + rate + ' ' + code);
         } catch (err) {
             console.error('No se pudo obtener la tasa live.', err);
@@ -530,10 +571,12 @@ function setupCurrencySettingsModal() {
             btnFetch.textContent = originalText;
             updateRateControls(); // restaura disabled según moneda
         }
-    });
+    }
+
+    btnFetch.addEventListener('click', handleFetchLiveRate);
 
     // Guardar: valida rate > 0 antes de persistir y re-renderizar.
-    btnSave.addEventListener('click', async () => {
+    async function handleSaveCurrencySettings() {
         const displayCurrency = currencySelect.value;
         if (displayCurrency === 'EUR') {
             // EUR es la base: tasa implícita 1, sin necesidad de input.
@@ -547,13 +590,15 @@ function setupCurrencySettingsModal() {
             return; // modal permanece abierto, nada se persiste
         }
         await saveAndApply({ displayCurrency, rate });
-    });
+    }
+
+    btnSave.addEventListener('click', handleSaveCurrencySettings);
 
     async function saveAndApply({ displayCurrency, rate }) {
         const record = {
             baseCurrency: 'EUR',
             displayCurrency,
-            rates: { ...lastRates, [displayCurrency]: rate }
+            rates: { ...savedRates, [displayCurrency]: rate }
         };
         try {
             await storage.saveCurrencySettings(record);
@@ -564,6 +609,7 @@ function setupCurrencySettingsModal() {
         }
         setDisplayConfig({ displayCurrency, rate });
         lastRates = record.rates;
+        savedRates = record.rates;
         render();
         bootstrap.Modal.getInstance(modalEl).hide();
         toast.showSuccess('Moneda de visualización actualizada.');
@@ -577,6 +623,8 @@ function setupCurrencySettingsModal() {
 
 // Resuelve la promesa de cryptoGate() cuando el usuario desbloquea.
 let gateResolve = null;
+// Modo del modal de contraseña (true = setup, false = unlock); lo fija cryptoGate().
+let passphraseModeIsSetup = false;
 
 async function cryptoGate() {
     // (1) Contexto seguro (DE3): sin crypto.subtle el boot se rechaza con
@@ -597,6 +645,7 @@ async function cryptoGate() {
     if (state === 'ready') return true; // ya desbloqueada en este arranque
 
     const isSetup = state === 'setup';
+    passphraseModeIsSetup = isSetup;
     document.getElementById('passphraseError').textContent = '';
     document.getElementById('passphraseModalTitle').textContent = isSetup ? 'Configurar contraseña' : 'Desbloquear';
     document.getElementById('passphraseSetupFields').classList.toggle('d-none', !isSetup);
@@ -604,6 +653,8 @@ async function cryptoGate() {
     document.getElementById('btnSetPassphrase').classList.toggle('d-none', !isSetup);
     document.getElementById('btnUnlock').classList.toggle('d-none', isSetup);
     document.getElementById('btnOpenChangePassphrase').classList.toggle('d-none', isSetup);
+    document.getElementById('btnForgotPassphrase').classList.toggle('d-none', isSetup);
+    hidePassphraseResetPanel();
     bootstrap.Modal.getOrCreateInstance(document.getElementById('passphraseModal')).show();
 
     // (3) Espera el submit; initKey resuelve esta promesa con true.
@@ -613,14 +664,18 @@ async function cryptoGate() {
 async function submitPassphrase() {
     const errorEl = document.getElementById('passphraseError');
     errorEl.textContent = '';
-    const isSetup = !document.getElementById('passphraseSetupFields').classList.contains('d-none');
+    const isSetup = passphraseModeIsSetup;
     const pass = isSetup
         ? document.getElementById('newPassphrase').value
         : document.getElementById('unlockPassphrase').value;
 
     if (isSetup) {
-        const confirm = document.getElementById('confirmPassphrase').value;
-        if (pass !== confirm) {
+        if (pass.length < MIN_PASSPHRASE_LENGTH) {
+            errorEl.textContent = `La contraseña debe tener mínimo ${MIN_PASSPHRASE_LENGTH} caracteres.`;
+            return;
+        }
+        const confirmation = document.getElementById('confirmPassphrase').value;
+        if (pass !== confirmation) {
             errorEl.textContent = 'Las contraseñas no coinciden.';
             return;
         }
@@ -630,7 +685,7 @@ async function submitPassphrase() {
         await window.storage.initKey(pass);
     } catch (err) {
         // DE5: error inline, modal permanece, datos intactos, retry infinito
-        // (decisión de producto 1: sin reset destructivo en el unlock).
+        // (el reinicio destructivo solo ocurre vía "Olvidé mi contraseña", con confirmación explícita).
         errorEl.textContent = window.FPBoot.errorToInlineMessage(err);
         return;
     }
@@ -654,6 +709,43 @@ function showRecoveryWarningOnce() {
     toast.showWarning('Si perdés la contraseña, tus datos son irrecuperables. Exportá regularmente a Excel (📥 Exportar) como respaldo.');
 }
 
+// --- Reinicio por contraseña olvidada -------------------------------
+// Texto exacto que el usuario debe escribir para habilitar el borrado.
+const RESET_CONFIRM_WORD = 'BORRAR';
+
+// Etiquetas legibles de cada tipo de movimiento (la usan la exportación y la importación a Excel).
+const TIPO_LABELS = { expense: 'Gasto', income: 'Ingreso', savings: 'Ahorro' };
+const TIPO_ICONS = { expense: '💸', income: '💰', savings: '🏦' };
+
+// Texto del badge de un tipo (ícono + etiqueta); un tipo desconocido se muestra como gasto.
+function tipoBadgeText(tipo) {
+    const key = TIPO_LABELS[tipo] ? tipo : 'expense';
+    return `${TIPO_ICONS[key]} ${TIPO_LABELS[key]}`;
+}
+// Largo mínimo de la contraseña (el mismo que exige la capa criptográfica).
+const MIN_PASSPHRASE_LENGTH = 8;
+
+function hidePassphraseResetPanel() {
+    document.getElementById('passphraseResetPanel').classList.add('d-none');
+    document.getElementById('resetConfirmText').value = '';
+    document.getElementById('btnConfirmReset').disabled = true;
+}
+
+async function confirmPassphraseReset() {
+    const errorEl = document.getElementById('passphraseError');
+    errorEl.textContent = '';
+    if (document.getElementById('resetConfirmText').value.trim() !== RESET_CONFIRM_WORD) return;
+    try {
+        await window.storage.wipeAll();
+    } catch (err) {
+        console.error('No se pudo reiniciar la aplicación.', err);
+        errorEl.textContent = err && err.message ? err.message : 'No se pudo borrar los datos.';
+        return;
+    }
+    // Recarga limpia: arranca en setup con memoria y DOM sin datos previos.
+    window.location.reload();
+}
+
 function setupPassphraseModal() {
     const modalEl = document.getElementById('passphraseModal');
     if (!modalEl) return;
@@ -661,28 +753,48 @@ function setupPassphraseModal() {
     // Envío de setup y unlock (mismo flujo: valida → initKey vía cryptoGate).
     document.getElementById('btnSetPassphrase').addEventListener('click', submitPassphrase);
     document.getElementById('btnUnlock').addEventListener('click', submitPassphrase);
+    function handlePassphraseKeydown(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitPassphrase();
+        }
+    }
+
     ['newPassphrase', 'confirmPassphrase', 'unlockPassphrase'].forEach(id => {
-        document.getElementById(id).addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                submitPassphrase();
-            }
-        });
+        document.getElementById(id).addEventListener('keydown', handlePassphraseKeydown);
     });
 
     // Escape "cambiar contraseña" desde el unlock (el navbar ahora Bloquea).
-    document.getElementById('btnOpenChangePassphrase').addEventListener('click', () => {
+    function handleBtnOpenChangePassphraseClick() {
         bootstrap.Modal.getInstance(modalEl).hide();
         bootstrap.Modal.getOrCreateInstance(document.getElementById('changePassphraseModal')).show();
-    });
+    }
+
+    document.getElementById('btnOpenChangePassphrase').addEventListener('click', handleBtnOpenChangePassphraseClick);
+
+    function handleBtnForgotPassphraseClick() {
+        document.getElementById('passphraseResetPanel').classList.remove('d-none');
+        document.getElementById('resetConfirmText').focus();
+    }
+
+    document.getElementById('btnForgotPassphrase').addEventListener('click', handleBtnForgotPassphraseClick);
+    document.getElementById('btnCancelReset').addEventListener('click', hidePassphraseResetPanel);
+    function handleResetConfirmTextInput(e) {
+        document.getElementById('btnConfirmReset').disabled = e.target.value.trim() !== RESET_CONFIRM_WORD;
+    }
+
+    document.getElementById('resetConfirmText').addEventListener('input', handleResetConfirmTextInput);
+    document.getElementById('btnConfirmReset').addEventListener('click', confirmPassphraseReset);
 
     // Al reabrir, el foco va al input de contraseña del modo activo.
-    modalEl.addEventListener('shown.bs.modal', () => {
-        const target = document.getElementById('passphraseSetupFields').classList.contains('d-none')
-            ? document.getElementById('unlockPassphrase')
-            : document.getElementById('newPassphrase');
+    function handlePassphraseModalShown() {
+        const target = passphraseModeIsSetup
+            ? document.getElementById('newPassphrase')
+            : document.getElementById('unlockPassphrase');
         if (target) target.focus();
-    });
+    }
+
+    modalEl.addEventListener('shown.bs.modal', handlePassphraseModalShown);
 }
 
 function setupChangePassphraseModal() {
@@ -694,13 +806,13 @@ function setupChangePassphraseModal() {
         errorEl.textContent = '';
         const cur = document.getElementById('changeCurrent').value;
         const next = document.getElementById('changeNew').value;
-        const confirm = document.getElementById('changeConfirm').value;
+        const confirmation = document.getElementById('changeConfirm').value;
 
-        if (next.length < 8) {
-            errorEl.textContent = 'La contraseña debe tener mínimo 8 caracteres.';
+        if (next.length < MIN_PASSPHRASE_LENGTH) {
+            errorEl.textContent = `La contraseña debe tener mínimo ${MIN_PASSPHRASE_LENGTH} caracteres.`;
             return;
         }
-        if (next !== confirm) {
+        if (next !== confirmation) {
             errorEl.textContent = 'Las contraseñas nuevas no coinciden.';
             return;
         }
@@ -728,13 +840,15 @@ function setupChangePassphraseModal() {
     }
 
     document.getElementById('btnChangePassphrase').addEventListener('click', submitChange);
+    function handleChangePassphraseKeydown(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitChange();
+        }
+    }
+
     ['changeCurrent', 'changeNew', 'changeConfirm'].forEach(id => {
-        document.getElementById(id).addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                submitChange();
-            }
-        });
+        document.getElementById(id).addEventListener('keydown', handleChangePassphraseKeydown);
     });
 }
 
@@ -770,7 +884,7 @@ async function autoCategorize() {
             }
         ], { temperature: 0.1, max_tokens: 20 });
 
-        let suggestion = response.text.trim()
+        const suggestion = response.text.trim()
             .replace(/^["'*]+|["'*.]+$/g, '')    // saca comillas/asteriscos al inicio/fin
             .replace(/[.,;:!?]+$/, '');            // saca puntuación al final
 
@@ -804,17 +918,17 @@ async function autoCategorize() {
     }
 }
 
-// --- CRUD ---------------------------------------------------------
+// --- Alta, edición y baja ---------------------------------------------------------
 
-async function addEntry({ tipo, amount, category, subcategory, description, date }) {
+async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha }) {
     const newEntry = {
         id: generateId(),
         tipo,
-        monto: parseAmount(amount),
-        categoria: category,
-        subcategoria: subcategory || '',
-        descripcion: description.trim(),
-        fecha: date
+        monto: parseAmount(monto),
+        categoria,
+        subcategoria: subcategoria || '',
+        descripcion: descripcion.trim(),
+        fecha
     };
     // Persist-first: el array nuevo se persiste ANTES de elegirse en memoria.
     const next = [...entries, newEntry];
@@ -822,25 +936,29 @@ async function addEntry({ tipo, amount, category, subcategory, description, date
         await saveToStorage(next);
         entries = next;
         render();
+        return true;
     } catch (err) {
         console.error('No se pudo guardar el movimiento.', err);
         toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+        return false;
     }
 }
 
-async function updateEntry({ id, tipo, amount, category, subcategory, description, date }) {
+async function updateEntry({ id, tipo, monto, categoria, subcategoria, descripcion, fecha }) {
     const next = entries.map(e =>
         e.id === id
-            ? { ...e, tipo, monto: parseAmount(amount), categoria: category, subcategoria: subcategory || '', descripcion: description.trim(), fecha: date }
+            ? { ...e, tipo, monto: parseAmount(monto), categoria, subcategoria: subcategoria || '', descripcion: descripcion.trim(), fecha }
             : e
     );
     try {
         await saveToStorage(next);
         entries = next;
         render();
+        return true;
     } catch (err) {
         console.error('No se pudo guardar el movimiento.', err);
         toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+        return false;
     }
 }
 
@@ -981,33 +1099,44 @@ async function saveInlineEdit(entryId) {
 }
 
 // Genera el HTML para una celda editable (input inline)
+// Nombres accesibles de cada campo editable en línea.
+const INLINE_FIELD_LABELS = {
+    fecha: 'Fecha',
+    tipo: 'Tipo',
+    categoria: 'Categoría',
+    subcategoria: 'Subcategoría',
+    descripcion: 'Descripción',
+    monto: 'Monto'
+};
+
 function renderEditableCell(entry, field, value) {
     const inputClass = 'form-control form-control-sm';
+    const ariaLabel = INLINE_FIELD_LABELS[field];
 
     if (field === 'tipo') {
-        const options = [
-            { val: 'expense', label: '💸 Gasto', sel: entry.tipo === 'expense' ? ' selected' : '' },
-            { val: 'income', label: '💰 Ingreso', sel: entry.tipo === 'income' ? ' selected' : '' },
-            { val: 'savings', label: '🏦 Ahorro', sel: entry.tipo === 'savings' ? ' selected' : '' }
-        ];
+        const options = Object.keys(TIPO_LABELS).map(val => ({
+            val,
+            label: tipoBadgeText(val),
+            sel: entry.tipo === val ? ' selected' : ''
+        }));
         const opts = options.map(o => `<option value="${o.val}"${o.sel}>${o.label}</option>`).join('');
-        return `<select class="${inputClass} inline-edit-${field}" data-field="${field}" data-entry-id="${entry.id}">${opts}</select>`;
+        return `<select aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" data-field="${field}" data-entry-id="${entry.id}">${opts}</select>`;
     }
 
     if (field === 'categoria') {
         const cats = getMergedCategories().map(c => `<option value="${escapeHTML(c)}">`).join('');
-        return `<input type="text" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" list="inlineCatList-${entry.id}" data-field="${field}" data-entry-id="${entry.id}"><datalist id="inlineCatList-${entry.id}">${cats}</datalist>`;
+        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" list="inlineCatList-${entry.id}" data-field="${field}" data-entry-id="${entry.id}"><datalist id="inlineCatList-${entry.id}">${cats}</datalist>`;
     }
 
     if (field === 'subcategoria') {
-        return `<input type="text" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" data-field="${field}" data-entry-id="${entry.id}">`;
+        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" data-field="${field}" data-entry-id="${entry.id}">`;
     }
 
     const inputType = field === 'fecha' ? 'date' : field === 'monto' ? 'number' : 'text';
     const stepAttr = field === 'monto' ? ' step="0.01" min="0"' : '';
     const maxlengthAttr = field === 'descripcion' ? ' maxlength="100"' : '';
     const inputTypeClass = field === 'monto' ? 'form-control form-control-sm text-end' : inputClass;
-    return `<input type="${inputType}" class="${inputTypeClass} inline-edit-${field}" value="${field === 'monto' ? entry.monto : escapeHTML(value || '')}"${stepAttr}${maxlengthAttr} data-field="${field}" data-entry-id="${entry.id}">`;
+    return `<input type="${inputType}" aria-label="${ariaLabel}" class="${inputTypeClass} inline-edit-${field}" value="${field === 'monto' ? entry.monto : escapeHTML(value || '')}"${stepAttr}${maxlengthAttr} data-field="${field}" data-entry-id="${entry.id}">`;
 }
 
 // Inicia edición inline de una celda individual
@@ -1059,7 +1188,7 @@ function renderTable() {
     tbody.innerHTML = sorted.map(e => {
         const isIncome = e.tipo === 'income';
         const badgeClass = isIncome ? 'bg-success' : e.tipo === 'savings' ? 'bg-warning text-dark' : 'bg-danger';
-        const badgeText = isIncome ? '💰 Ingreso' : e.tipo === 'savings' ? '🏦 Ahorro' : '💸 Gasto';
+        const badgeText = tipoBadgeText(e.tipo);
         const montoClass = isIncome ? 'text-success fw-bold' : 'monto';
 
         // Determinar si esta fila está en modo edición inline
@@ -1067,7 +1196,7 @@ function renderTable() {
         const isSingleField = isInlineEditing && inlineEditField !== null;
         const isRowEdit = isInlineEditing && inlineEditField === null;
 
-        // Budget badge para gastos
+        // Badge de presupuesto para gastos
         let catBadge = `<span class="badge bg-secondary">${escapeHTML(e.categoria)}</span>`;
         if (!isIncome && budgetMap[e.categoria]) {
             const bp = budgetMap[e.categoria];
@@ -1121,10 +1250,10 @@ function renderTable() {
             <td>${descCell}</td>
             <td class="text-end ${montoClass}${editCls}">${montoCell}</td>
             <td class="text-end">
-                <button class="btn btn-sm btn-outline-primary me-1" data-id="${escapeHTML(e.id)}" data-action="edit">
+                <button class="btn btn-sm btn-outline-primary me-1" data-id="${escapeHTML(e.id)}" data-action="edit" aria-label="Editar movimiento">
                     ✏️
                 </button>
-                <button class="btn btn-sm btn-outline-danger" data-id="${escapeHTML(e.id)}" data-action="delete">
+                <button class="btn btn-sm btn-outline-danger" data-id="${escapeHTML(e.id)}" data-action="delete" aria-label="Eliminar movimiento">
                     🗑️
                 </button>
             </td>
@@ -1184,8 +1313,7 @@ function renderCharts() {
 
     function buildPieData(entries, tipo) {
         const filtered = entries.filter(e => e.tipo === tipo);
-        const map = {};
-        filtered.forEach(e => { map[e.categoria] = (map[e.categoria] || 0) + e.monto; });
+        const map = filtered.reduce((acc, e) => ({ ...acc, [e.categoria]: (acc[e.categoria] || 0) + e.monto }), {});
         const labels = Object.keys(map);
         const data = Object.values(map);
         const colors = generateColors(labels.length, tipo);
@@ -1199,14 +1327,12 @@ function renderCharts() {
         // Ángulo dorado (~137.5°) — distribuye colores con máxima distancia visual
         const hueStart = tipo === 'income' ? 140 : 0;
         const goldenAngle = 137.508;
-        const results = [];
-        for (let i = 0; i < count; i++) {
+        return Array.from({ length: count }, (_, i) => {
             const hue = (hueStart + i * goldenAngle) % 360;
             const sat = 65 + (i % 2) * 12;
             const light = 43 + (i % 3) * 7;
-            results.push(`hsl(${Math.round(hue)}, ${sat}%, ${light}%)`);
-        }
-        return results;
+            return `hsl(${Math.round(hue)}, ${sat}%, ${light}%)`;
+        });
     }
 
     const ctxExpenses = document.getElementById('chartExpenses').getContext('2d');
@@ -1341,12 +1467,11 @@ async function renderRecommendations() {
     const expensesByCategory = monthEntries
         .filter(e => e.tipo === 'expense')
         .reduce((acc, e) => {
-            acc[e.categoria] = (acc[e.categoria] || { total: 0, subs: {} });
-            acc[e.categoria].total += e.monto;
-            if (e.subcategoria) {
-                acc[e.categoria].subs[e.subcategoria] = (acc[e.categoria].subs[e.subcategoria] || 0) + e.monto;
-            }
-            return acc;
+            const current = acc[e.categoria] || { total: 0, subs: {} };
+            const subs = e.subcategoria
+                ? { ...current.subs, [e.subcategoria]: (current.subs[e.subcategoria] || 0) + e.monto }
+                : current.subs;
+            return { ...acc, [e.categoria]: { total: current.total + e.monto, subs } };
         }, {});
     const topCategories = Object.entries(expensesByCategory)
         .sort(([, a], [, b]) => b.total - a.total)
@@ -1563,14 +1688,19 @@ function renderBudgets() {
                         <span class="badge bg-secondary">${escapeHTML(p.categoria)}</span>
                         <span class="badge ${badgeClass}">${p.estado.toUpperCase()}</span>
                     </div>
-                    <div class="progress mb-1" style="height: 8px;">
-                        <div class="progress-bar ${badgeClass}" role="progressbar" style="width: ${Math.min(pct, 100)}%"></div>
+                    <div class="progress progress-thin mb-1">
+                        <div class="progress-bar ${badgeClass}" role="progressbar" aria-label="Uso del presupuesto de ${escapeHTML(p.categoria)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(pct, 100)}" data-width="${Math.min(pct, 100)}"></div>
                     </div>
                     <small class="text-muted">${fmt(p.actual)} / ${fmt(p.presupuesto)} (${pct}%)</small>
                 </div>
             </div>
         </div>`;
     }).join('');
+
+    // El ancho se asigna por CSSOM (no por atributo style) para no depender de style-src 'unsafe-inline'.
+    container.querySelectorAll('[data-width]').forEach(bar => {
+        bar.style.width = `${bar.dataset.width}%`;
+    });
 }
 
 function setupBudgetModal() {
@@ -1579,29 +1709,26 @@ function setupBudgetModal() {
 
     // Llenar formulario con todas las categorías
     const allCats = getMergedCategories();
-    formFields.innerHTML = allCats.map(cat => {
+    formFields.innerHTML = allCats.map((cat, index) => {
         const value = budgets[cat] || '';
         return `
         <div class="col-md-6">
-            <label class="form-label">${escapeHTML(cat)}</label>
+            <label class="form-label" for="budget-${index}">${escapeHTML(cat)}</label>
             <div class="input-group">
                 <span class="input-group-text">€</span>
-                <input type="number" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
+                <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
             </div>
         </div>`;
     }).join('');
 
     // Guardar
-    saveBtn.onclick = async () => {
-        const inputs = document.querySelectorAll('.budget-input');
-        const newBudgets = {};
-        inputs.forEach(input => {
-            const cat = input.dataset.category;
-            const val = input.value;
-            if (val && parseAmount(val) > 0) {
-                newBudgets[cat] = parseAmount(val);
-            }
-        });
+    async function saveBudgets() {
+        const inputs = [...document.querySelectorAll('.budget-input')];
+        const newBudgets = Object.fromEntries(
+            inputs
+                .filter(input => input.value && parseAmount(input.value) > 0)
+                .map(input => [input.dataset.category, parseAmount(input.value)])
+        );
         try {
             await storage.saveBudgets(newBudgets);
             budgets = newBudgets;
@@ -1612,7 +1739,9 @@ function setupBudgetModal() {
             console.error('No se pudieron guardar los presupuestos.', err);
             toast.showError('No se pudieron guardar los presupuestos.');
         }
-    };
+    }
+
+    saveBtn.onclick = saveBudgets;
 }
 
 // --- Recurrentes ----------------------------------------------------
@@ -1653,7 +1782,7 @@ function renderRecurring() {
     emptyEl.classList.add('d-none');
     container.innerHTML = recurring.map(r => {
         const tipoBadge = r.tipo === 'income' ? 'bg-success' : 'bg-danger';
-        const tipoText = r.tipo === 'income' ? '💰 Ingreso' : '💸 Gasto';
+        const tipoText = tipoBadgeText(r.tipo);
         const activoBadge = r.activo ? 'bg-success' : 'bg-secondary';
         const activoText = r.activo ? 'Activo' : 'Inactivo';
 
@@ -1685,55 +1814,21 @@ function setupRecurringModal() {
     const addBtn = document.getElementById('btnAddRecurring');
     const list = document.getElementById('recurringList');
 
-    addBtn.onclick = () => {
-        const div = document.createElement('div');
-        div.className = 'col-12 recurring-form';
-        div.innerHTML = `
-            <div class="card p-3">
-                <h6 class="mb-3">Nuevo recurrente</h6>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label">Tipo</label>
-                        <select class="form-select rec-tipo">
-                            <option value="expense">💸 Gasto</option>
-                            <option value="income">💰 Ingreso</option>
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Monto</label>
-                        <div class="input-group">
-                            <span class="input-group-text">€</span>
-                            <input type="number" class="form-control rec-monto" step="0.01" min="0" required>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Categoría</label>
-                        <select class="form-select rec-categoria" required>
-                            <option value="">Seleccioná...</option>
-                            ${getMergedCategories().map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Descripción</label>
-                        <input type="text" class="form-control rec-descripcion" maxlength="100" required placeholder="Ej: Alquiler, Netflix, Sueldo">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Día del mes (1-31)</label>
-                        <input type="number" class="form-control rec-diaMes" min="1" max="31" value="1" required>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label">Fecha inicio</label>
-                        <input type="month" class="form-control rec-fechaInicio" value="${todayISO().slice(0, 7)}" required>
-                    </div>
-                    <div class="col-12">
-                        <button type="button" class="btn btn-primary save-recurring">Guardar</button>
-                        <button type="button" class="btn btn-secondary cancel-recurring">Cancelar</button>
-                    </div>
-                </div>
-            </div>`;
+    function addRecurring() {
+        const div = document.getElementById('recurringFormTemplate').content.firstElementChild.cloneNode(true);
+        const formId = generateId();
+        div.querySelectorAll('[data-control]').forEach(control => {
+            control.id = `${formId}-${control.dataset.control}`;
+        });
+        div.querySelectorAll('[data-for]').forEach(label => {
+            label.htmlFor = `${formId}-${label.dataset.for}`;
+        });
+        div.querySelector('.rec-categoria').insertAdjacentHTML('beforeend',
+            getMergedCategories().map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join(''));
+        div.querySelector('.rec-fechaInicio').value = todayISO().slice(0, 7);
         list.prepend(div);
 
-        div.querySelector('.save-recurring').onclick = async () => {
+        async function saveRecurring() {
             const tipo = div.querySelector('.rec-tipo').value;
             const monto = parseAmount(div.querySelector('.rec-monto').value);
             const categoria = div.querySelector('.rec-categoria').value;
@@ -1741,12 +1836,16 @@ function setupRecurringModal() {
             const diaMes = Number(div.querySelector('.rec-diaMes').value);
             const fechaInicio = div.querySelector('.rec-fechaInicio').value;
 
-            if (!categoria || !descripcion || !monto || !diaMes || !fechaInicio) {
+            if (!categoria || !descripcion || !fechaInicio) {
                 toast.showWarning('Completá todos los campos.');
                 return;
             }
-            if (diaMes < 1 || diaMes > 31) {
-                toast.showWarning('El día debe ser entre 1 y 31.');
+            if (!(monto > 0)) {
+                toast.showWarning('El monto debe ser mayor a 0.');
+                return;
+            }
+            if (!Number.isInteger(diaMes) || diaMes < 1 || diaMes > 31) {
+                toast.showWarning('El día debe ser un número entero entre 1 y 31.');
                 return;
             }
 
@@ -1771,10 +1870,17 @@ function setupRecurringModal() {
                 console.error('No se pudo guardar el recurrente.', err);
                 toast.showError('No se pudo guardar el recurrente.');
             }
-        };
+        }
 
-        div.querySelector('.cancel-recurring').onclick = () => div.remove();
-    };
+        function cancelRecurring() {
+            div.remove();
+        }
+
+        div.querySelector('.save-recurring').onclick = saveRecurring;
+        div.querySelector('.cancel-recurring').onclick = cancelRecurring;
+    }
+
+    addBtn.onclick = addRecurring;
 
     renderRecurring();
 }
@@ -1791,7 +1897,7 @@ function render() {
     renderCharts();
 }
 
-// --- Exportar a CSV ----------------------------------------------
+// --- Exportar a Excel (XLSX) ----------------------------------------------
 
 function exportXLSX() {
     if (entries.length === 0) {
@@ -1803,7 +1909,7 @@ function exportXLSX() {
         return;
     }
 
-    // Sanitize: prefix dangerous chars to prevent formula injection
+    // Sanitizar: prefijar caracteres peligrosos para evitar inyección de fórmulas
     const sanitize = (val) => {
         if (typeof val !== 'string') return val;
         return /^[=+\-@\t\r]/.test(val) ? "'" + val : val;
@@ -1811,13 +1917,10 @@ function exportXLSX() {
 
     const sorted = [...entries].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
-    // Mapear tipo a texto legible
-    const tipoLabel = { expense: 'Gasto', income: 'Ingreso', savings: 'Ahorro' };
-
     // Preparar datos para la hoja
     const rows = sorted.map(e => ({
         'Fecha': e.fecha,
-        'Tipo': tipoLabel[e.tipo] || e.tipo,
+        'Tipo': TIPO_LABELS[e.tipo] || e.tipo,
         'Categoría': sanitize(e.categoria),
         'Subcategoría': sanitize(e.subcategoria || ''),
         'Descripción': sanitize(e.descripcion),
@@ -1826,17 +1929,16 @@ function exportXLSX() {
 
     // Agregar fila de totales
     const totals = calculateBalance(sorted);
-    rows.push({});
-    rows.push({
+    const totalsRow = {
         'Fecha': '',
         'Tipo': '',
         'Categoría': 'TOTALES',
         'Subcategoría': '',
         'Descripción': `Ingresos: ${formatAmount(totals.totalIncome, { currency: 'EUR' })} | Gastos: ${formatAmount(totals.totalExpenses, { currency: 'EUR' })} | Ahorros: ${formatAmount(totals.totalSavings, { currency: 'EUR' })}`,
         'Monto': totals.balance
-    });
+    };
 
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const ws = XLSX.utils.json_to_sheet([...rows, {}, totalsRow]);
 
     // Anchos de columna
     ws['!cols'] = [
@@ -1854,7 +1956,7 @@ function exportXLSX() {
     XLSX.writeFile(wb, `finanzas-${todayISO()}.xlsx`);
 }
 
-// --- Exportar / Importar JSON ------------------------------------
+// --- Importar desde Excel (XLSX) ------------------------------------
 
 function importXLSX(file) {
     if (typeof XLSX === 'undefined') {
@@ -1863,7 +1965,7 @@ function importXLSX(file) {
     }
 
     const reader = new FileReader();
-    reader.onload = async (e) => {
+    async function handleImportFileLoad(e) {
         try {
             const wb = XLSX.read(e.target.result, { type: 'array' });
             const ws = wb.Sheets[wb.SheetNames[0]];
@@ -1880,39 +1982,29 @@ function importXLSX(file) {
             }
 
             // Mapear tipo legible a código
-            const tipoMap = { 'Gasto': 'expense', 'Ingreso': 'income', 'Ahorro': 'savings' };
+            const tipoMap = Object.fromEntries(Object.entries(TIPO_LABELS).map(([code, label]) => [label, code]));
 
-            const incoming = [];
-            let skipped = 0;
-            rows.forEach(row => {
+            const candidates = rows
                 // Saltar filas vacías o de totales
-                if (!row.Fecha && !row.Tipo) return;
-
-                const tipo = tipoMap[row.Tipo] || row.Tipo || 'expense';
-                const normalized = {
-                    id: crypto.randomUUID(),
+                .filter(row => row.Fecha || row.Tipo)
+                .map(row => ({
+                    id: generateId(),
                     fecha: String(row.Fecha || ''),
-                    tipo: tipo,
+                    tipo: tipoMap[row.Tipo] || row.Tipo || 'expense',
                     categoria: String(row['Categoría'] || row.Categoria || ''),
                     subcategoria: String(row['Subcategoría'] || row.Subcategoria || ''),
                     descripcion: String(row['Descripción'] || row.Descripcion || ''),
                     monto: parseAmount(row.Monto || row.monto || 0)
-                };
+                }));
 
-                const errors = validateEntry({
-                    tipo: normalized.tipo,
-                    amount: normalized.monto,
-                    category: normalized.categoria,
-                    description: normalized.descripcion,
-                    fecha: normalized.fecha
-                });
-
-                if (errors.length === 0) {
-                    incoming.push(normalized);
-                } else {
-                    skipped++;
-                }
-            });
+            const incoming = candidates.filter(normalized => validateEntry({
+                tipo: normalized.tipo,
+                monto: normalized.monto,
+                categoria: normalized.categoria,
+                descripcion: normalized.descripcion,
+                fecha: normalized.fecha
+            }).length === 0);
+            const skipped = candidates.length - incoming.length;
 
             if (incoming.length === 0) {
                 toast.showWarning('El archivo no contiene movimientos válidos.');
@@ -1938,7 +2030,9 @@ function importXLSX(file) {
             toast.showError('Error al leer el archivo. Asegurate de que sea un .xlsx válido.');
             console.error('Import error:', err);
         }
-    };
+    }
+
+    reader.onload = handleImportFileLoad;
     reader.readAsArrayBuffer(file);
 }
 
@@ -1955,7 +2049,7 @@ async function init() {
     // 🔐 Bloquear (decisión de producto 2): dropea la DEK en memoria y vuelve
     // a correr cryptoGate() → re-prompt de unlock; los datos persistidos NO
     // se tocan (fpCrypto.reset() solo revierte la clave activa).
-    document.getElementById('btnPassphrase').addEventListener('click', async () => {
+    async function lockApplication() {
         window.fpCrypto.reset();
 
         // Limpiar datos sensibles de memoria y DOM pintado (tabla, gráficos,
@@ -1976,7 +2070,8 @@ async function init() {
 
         if (!(await loadApplicationState())) return;
         render();
-    });
+    }
+    document.getElementById('btnPassphrase').addEventListener('click', lockApplication);
 
     // Gate de cifrado: sin passphrase resuelta nada se carga ni se escribe
     // (DE4). checkAndGenerateRecurring() corre después → solo post-clave.
@@ -1997,7 +2092,7 @@ async function init() {
     // Render inicial
     render();
 
-    // Budget modal
+    // Modal de presupuestos
     setupBudgetModal();
     setupRecurringModal();
     setupManageCategoriesModal();
@@ -2005,32 +2100,35 @@ async function init() {
     setupCurrencySettingsModal();
 
     // Submit del formulario (alta o edición)
-    document.getElementById('expenseForm').addEventListener('submit', (e) => {
+    async function handleEntryFormSubmit(e) {
         e.preventDefault();
+        const form = e.target;
         const tipo = document.querySelector('input[name="tipo"]:checked').value;
-        const amount = document.getElementById('amount').value;
-        const category = document.getElementById('category').value;
-        const subcategory = document.getElementById('subcategory').value;
-        const description = document.getElementById('description').value;
-        const date = document.getElementById('date').value;
+        const monto = document.getElementById('amount').value;
+        const categoria = document.getElementById('category').value;
+        const subcategoria = document.getElementById('subcategory').value;
+        const descripcion = document.getElementById('description').value;
+        const fecha = document.getElementById('date').value;
 
-        const errors = validateEntry({ tipo, amount, category, description, fecha: date });
+        const errors = validateEntry({ tipo, monto, categoria, descripcion, fecha });
         if (errors.length > 0) {
             toast.showError(errors[0]);
             return;
         }
 
-        if (editingId) {
-            updateEntry({ id: editingId, tipo, amount, category, subcategory, description, date });
-            cancelEdit();
-        } else {
-            addEntry({ tipo, amount, category, subcategory, description, date });
-        }
+        // Solo se limpia el formulario si el guardado tuvo éxito: ante un fallo se conserva lo escrito.
+        const saved = editingId
+            ? await updateEntry({ id: editingId, tipo, monto, categoria, subcategoria, descripcion, fecha })
+            : await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha });
+        if (!saved) return;
+        if (editingId) cancelEdit();
 
-        e.target.reset();
+        form.reset();
         document.getElementById('date').value = todayISO();
         document.getElementById('tipoExpense').checked = true;
-    });
+    }
+
+    document.getElementById('expenseForm').addEventListener('submit', handleEntryFormSubmit);
 
     // Cancelar edición
     document.getElementById('btnCancelEdit').addEventListener('click', cancelEdit);
@@ -2043,49 +2141,63 @@ async function init() {
     document.getElementById('btnReAnalyze').addEventListener('click', renderRecommendations);
     const btnCancelAnalyze = document.getElementById('btnCancelAnalyze');
     if (btnCancelAnalyze) {
-        btnCancelAnalyze.addEventListener('click', () => {
+        function handleBtnCancelAnalyzeClick() {
             if (analyzeController) {
                 analyzeController.abort();
                 btnCancelAnalyze.disabled = true;
                 btnCancelAnalyze.textContent = 'Cancelando...';
             }
-        });
+        }
+
+        btnCancelAnalyze.addEventListener('click', handleBtnCancelAnalyzeClick);
     }
 
     // Filtros
-    document.getElementById('filterType').addEventListener('change', (e) => {
+    function handleFilterTypeChange(e) {
         filterType = e.target.value;
         render();
-    });
-    document.getElementById('filterCategory').addEventListener('change', (e) => {
+    }
+
+    document.getElementById('filterType').addEventListener('change', handleFilterTypeChange);
+    function handleFilterCategoryChange(e) {
         filterCategory = e.target.value;
         render();
-    });
-    document.getElementById('filterMonthFrom').addEventListener('change', (e) => {
+    }
+
+    document.getElementById('filterCategory').addEventListener('change', handleFilterCategoryChange);
+    function handleFilterMonthFromChange(e) {
         filterMonthFrom = e.target.value;
         render();
-    });
-    document.getElementById('filterMonthTo').addEventListener('change', (e) => {
+    }
+
+    document.getElementById('filterMonthFrom').addEventListener('change', handleFilterMonthFromChange);
+    function handleFilterMonthToChange(e) {
         filterMonthTo = e.target.value;
         render();
-    });
+    }
+
+    document.getElementById('filterMonthTo').addEventListener('change', handleFilterMonthToChange);
 
     // Búsqueda con debounce
-    document.getElementById('filterSearch').addEventListener('input', (e) => {
+    function handleFilterSearchInput(e) {
         clearTimeout(searchDebounceTimer);
         searchDebounceTimer = setTimeout(() => {
             filterSearch = e.target.value;
             render();
         }, 300);
-    });
+    }
 
-    document.getElementById('btnClearSearch').addEventListener('click', () => {
+    document.getElementById('filterSearch').addEventListener('input', handleFilterSearchInput);
+
+    function handleBtnClearSearchClick() {
         filterSearch = '';
         document.getElementById('filterSearch').value = '';
         render();
-    });
+    }
 
-    document.getElementById('btnClearFilters').addEventListener('click', () => {
+    document.getElementById('btnClearSearch').addEventListener('click', handleBtnClearSearchClick);
+
+    function handleBtnClearFiltersClick() {
         filterType = '';
         filterCategory = '';
         filterMonthFrom = '';
@@ -2097,10 +2209,12 @@ async function init() {
         document.getElementById('filterMonthTo').value = '';
         document.getElementById('filterSearch').value = '';
         render();
-    });
+    }
+
+    document.getElementById('btnClearFilters').addEventListener('click', handleBtnClearFiltersClick);
 
     // Acciones en la tabla (editar, borrar)
-    document.getElementById('expensesTable').addEventListener('click', (e) => {
+    function handleTableClick(e) {
         const editBtn = e.target.closest('button[data-action="edit"]');
         const deleteBtn = e.target.closest('button[data-action="delete"]');
         const inlineInput = e.target.closest('.inline-edit-fecha, .inline-edit-tipo, .inline-edit-categoria, .inline-edit-subcategoria, .inline-edit-descripcion, .inline-edit-monto');
@@ -2119,10 +2233,12 @@ async function init() {
         if (deleteBtn) {
             deleteEntry(deleteBtn.dataset.id);
         }
-    });
+    }
+
+    document.getElementById('expensesTable').addEventListener('click', handleTableClick);
 
     // Acciones en gastos recurrentes (delegación — un solo listener)
-    document.getElementById('recurringList').addEventListener('click', async (e) => {
+    async function handleRecurringListClick(e) {
         const toggleBtn = e.target.closest('.toggle-recurring');
         const deleteBtn = e.target.closest('.delete-recurring');
 
@@ -2162,10 +2278,12 @@ async function init() {
                 }
             }
         }
-    });
+    }
+
+    document.getElementById('recurringList').addEventListener('click', handleRecurringListClick);
 
     // Doble clic en celdas para edición individual
-    document.getElementById('expensesTable').addEventListener('dblclick', (e) => {
+    function handleExpensesTableDblclick(e) {
         const td = e.target.closest('td');
         if (!td) return;
 
@@ -2185,12 +2303,14 @@ async function init() {
         if (field) {
             startInlineCellEdit(entryId, field);
         }
-    });
+    }
+
+    document.getElementById('expensesTable').addEventListener('dblclick', handleExpensesTableDblclick);
 
     // Eventos de teclado y blur en inputs inline (delegación en tbody)
     const inlineSelector = '.inline-edit-fecha, .inline-edit-tipo, .inline-edit-categoria, .inline-edit-subcategoria, .inline-edit-descripcion, .inline-edit-monto';
 
-    document.getElementById('expensesTable').addEventListener('keydown', (e) => {
+    function handleExpensesTableKeydown(e) {
         const input = e.target.closest(inlineSelector);
         if (!input) return;
 
@@ -2222,10 +2342,12 @@ async function init() {
                 }
             }
         }
-    });
+    }
+
+    document.getElementById('expensesTable').addEventListener('keydown', handleExpensesTableKeydown);
 
     // Guardar al perder foco (blur) en inputs inline
-    document.getElementById('expensesTable').addEventListener('focusout', (e) => {
+    function handleExpensesTableFocusout(e) {
         const input = e.target.closest(inlineSelector);
         if (!input) return;
 
@@ -2240,14 +2362,18 @@ async function init() {
                 saveInlineEdit(entryId);
             }
         }, 150);
-    });
+    }
+
+    document.getElementById('expensesTable').addEventListener('focusout', handleExpensesTableFocusout);
 
     // Guardar al cambiar select inline (tipo)
-    document.getElementById('expensesTable').addEventListener('change', (e) => {
+    function handleExpensesTableChange(e) {
         const input = e.target.closest('.inline-edit-tipo');
         if (!input) return;
         saveInlineEdit(input.dataset.entryId);
-    });
+    }
+
+    document.getElementById('expensesTable').addEventListener('change', handleExpensesTableChange);
 
     // Modo oscuro
     document.getElementById('btnDarkMode').addEventListener('click', toggleDarkMode);
@@ -2256,45 +2382,56 @@ async function init() {
     document.getElementById('btnExportCSV').addEventListener('click', exportXLSX);
 
     // Importar Excel
-    document.getElementById('btnImportXLSX').addEventListener('click', () => {
+    function handleBtnImportXLSXClick() {
         document.getElementById('fileInputXLSX').click();
-    });
-    document.getElementById('fileInputXLSX').addEventListener('change', (e) => {
+    }
+
+    document.getElementById('btnImportXLSX').addEventListener('click', handleBtnImportXLSXClick);
+    function handleFileInputXLSXChange(e) {
         if (e.target.files.length > 0) {
             importXLSX(e.target.files[0]);
             e.target.value = '';
         }
-    });
+    }
 
-    // Secure backup handlers keep errors user-visible even if the orchestration
-    // module cannot initialize. Import itself locks the page before crypto state
-    // can change and only reloads from that non-interactive state.
-    document.getElementById('btnExportBackup').addEventListener('click', async () => {
+    document.getElementById('fileInputXLSX').addEventListener('change', handleFileInputXLSXChange);
+
+    // Los handlers de backup mantienen los errores visibles al usuario aunque el
+    // módulo de orquestación no pueda inicializarse. La importación bloquea la
+    // página antes de que cambie el estado criptográfico y solo recarga desde
+    // ese estado no interactivo.
+    async function handleBtnExportBackupClick() {
         try {
             await window.fpCloudSync.downloadPackage();
         } catch {
-            toast.showError('Could not create the backup file.');
+            toast.showError('No se pudo crear el archivo de backup.');
         }
-    });
-    document.getElementById('btnImportBackup').addEventListener('click', async () => {
+    }
+
+    document.getElementById('btnExportBackup').addEventListener('click', handleBtnExportBackupClick);
+    async function handleBtnImportBackupClick() {
         try {
             await window.fpCloudSync.uploadPackage();
         } catch {
-            toast.showError('Could not read the backup file.');
+            toast.showError('No se pudo leer el archivo de backup.');
         }
-    });
+    }
 
-    // PWA Install Prompt
+    document.getElementById('btnImportBackup').addEventListener('click', handleBtnImportBackupClick);
+
+    // Prompt de instalación PWA
     let deferredPrompt = null;
     const btnInstall = document.getElementById('btnInstallPWA');
 
-    window.addEventListener('beforeinstallprompt', (e) => {
+    function handleWindowBeforeinstallprompt(e) {
         e.preventDefault();
         deferredPrompt = e;
         btnInstall.classList.remove('d-none');
-    });
+    }
 
-    btnInstall.addEventListener('click', async () => {
+    window.addEventListener('beforeinstallprompt', handleWindowBeforeinstallprompt);
+
+    async function handleBtnInstallClick() {
         if (!deferredPrompt) return;
         deferredPrompt.prompt();
         const { outcome } = await deferredPrompt.userChoice;
@@ -2303,12 +2440,16 @@ async function init() {
         }
         deferredPrompt = null;
         btnInstall.classList.add('d-none');
-    });
+    }
 
-    window.addEventListener('appinstalled', () => {
+    btnInstall.addEventListener('click', handleBtnInstallClick);
+
+    function handleWindowAppinstalled() {
         deferredPrompt = null;
         btnInstall.classList.add('d-none');
-    });
+    }
+
+    window.addEventListener('appinstalled', handleWindowAppinstalled);
 }
 
 // Arranca cuando el DOM está listo

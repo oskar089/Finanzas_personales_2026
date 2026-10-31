@@ -271,9 +271,9 @@ describe('filterEntries()', () => {
 describe('validateEntry()', () => {
     const validEntry = {
         tipo: 'expense',
-        amount: '100',
-        category: 'Comida',
-        description: 'Compra de prueba',
+        monto: '100',
+        categoria: 'Comida',
+        descripcion: 'Compra de prueba',
         fecha: '2026-08-15'
     };
 
@@ -293,35 +293,35 @@ describe('validateEntry()', () => {
     });
 
     it('amount negativo agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, amount: '-50' });
+        const errors = finance.validateEntry({ ...validEntry, monto: '-50' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
         expect(errors[0]).toMatch(/monto/i);
     });
 
     it('amount cero agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, amount: '0' });
+        const errors = finance.validateEntry({ ...validEntry, monto: '0' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
     });
 
     it('amount vacio agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, amount: '' });
+        const errors = finance.validateEntry({ ...validEntry, monto: '' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
     });
 
     it('category vacia agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, category: '' });
+        const errors = finance.validateEntry({ ...validEntry, categoria: '' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
         expect(errors[0]).toMatch(/categor/i);
     });
 
     it('description vacia agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, description: '' });
+        const errors = finance.validateEntry({ ...validEntry, descripcion: '' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
         expect(errors[0]).toMatch(/descripci/i);
     });
 
     it('categoria personalizada es valida', () => {
-        const errors = finance.validateEntry({ ...validEntry, category: 'CategoriaFalsa' });
+        const errors = finance.validateEntry({ ...validEntry, categoria: 'CategoriaFalsa' });
         expect(errors).toHaveLength(0);
     });
 
@@ -332,12 +332,12 @@ describe('validateEntry()', () => {
     });
 
     it('amount con coma decimal es valido', () => {
-        const errors = finance.validateEntry({ ...validEntry, amount: '1500,50' });
+        const errors = finance.validateEntry({ ...validEntry, monto: '1500,50' });
         expect(errors).toEqual([]);
     });
 
     it('amount negativo con coma decimal agrega error', () => {
-        const errors = finance.validateEntry({ ...validEntry, amount: '-50' });
+        const errors = finance.validateEntry({ ...validEntry, monto: '-50' });
         expect(errors.length).toBeGreaterThanOrEqual(1);
         expect(errors[0]).toMatch(/monto/i);
     });

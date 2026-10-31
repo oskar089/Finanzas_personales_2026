@@ -92,16 +92,9 @@ function mergeCategories(baseList, customList) {
     // Unión deduplicada de categorías base y personalizadas del usuario.
     // Orden: base primero, luego personalizadas en orden de inserción.
     // Dedupe case-insensitive conservando el casing de la primera aparición.
-    const result = [];
-    const seen = new Set();
-    [...(baseList || []), ...(customList || [])].forEach(cat => {
-        const key = String(cat).toLowerCase();
-        if (!seen.has(key)) {
-            seen.add(key);
-            result.push(cat);
-        }
-    });
-    return result;
+    const all = [...(baseList || []), ...(customList || [])];
+    const keyOf = cat => String(cat).toLowerCase();
+    return all.filter((cat, index) => all.findIndex(other => keyOf(other) === keyOf(cat)) === index);
 }
 
 function escapeHTML(str) {
@@ -197,19 +190,19 @@ function parseAmount(value) {
     return Number(s);
 }
 
-function validateEntry({ tipo, amount, category, description, fecha } = {}) {
+function validateEntry({ tipo, monto, categoria, descripcion, fecha } = {}) {
     const errors = [];
     if (!tipo || (tipo !== 'expense' && tipo !== 'income' && tipo !== 'savings')) {
         errors.push('Seleccioná un tipo válido.');
     }
-    const parsedAmount = amount === undefined || amount === null ? NaN : parseAmount(amount);
-    if (amount === undefined || amount === null || amount === '' || !isFinite(parsedAmount) || parsedAmount <= 0) {
+    const parsedAmount = monto === undefined || monto === null ? NaN : parseAmount(monto);
+    if (monto === undefined || monto === null || monto === '' || !isFinite(parsedAmount) || parsedAmount <= 0) {
         errors.push('El monto tiene que ser mayor a 0.');
     }
-    if (!category || !category.trim()) {
+    if (!categoria || !categoria.trim()) {
         errors.push('Ingresá una categoría.');
     }
-    if (!description || !description.trim()) {
+    if (!descripcion || !descripcion.trim()) {
         errors.push('Agregá una descripción.');
     }
     if (!isValidDateString(fecha)) {
@@ -297,16 +290,13 @@ function calculateBudgetProgress(entries, budgets, month) {
         return [];
     }
 
-    const gastosPorCategoria = entries
+    const spentByCategory = entries
         .filter(e => e.tipo === 'expense' && e.fecha.startsWith(month))
-        .reduce((acc, e) => {
-            acc[e.categoria] = (acc[e.categoria] || 0) + e.monto;
-            return acc;
-        }, {});
+        .reduce((acc, e) => ({ ...acc, [e.categoria]: (acc[e.categoria] || 0) + e.monto }), {});
 
     return Object.keys(budgets).map(categoria => {
         const presupuesto = budgets[categoria];
-        const actual = gastosPorCategoria[categoria] || 0;
+        const actual = spentByCategory[categoria] || 0;
         const porcentaje = presupuesto > 0 ? (actual / presupuesto) * 100 : 0;
         let estado = 'ok';
         if (porcentaje >= 100) estado = 'excedido';
@@ -323,12 +313,11 @@ function calculateMonthlyTrend(entries, months = 12) {
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth() + 1;
 
-    const result = [];
-    for (let i = months - 1; i >= 0; i--) {
-        let y = currentYear;
-        let m = currentMonth - i;
-        while (m <= 0) { m += 12; y -= 1; }
-        while (m > 12) { m -= 12; y += 1; }
+    return Array.from({ length: months }, (_, index) => {
+        // Date normaliza el desborde de meses (enero - 1 = diciembre del año anterior).
+        const target = new Date(currentYear, currentMonth - 1 - (months - 1 - index), 1);
+        const y = target.getFullYear();
+        const m = target.getMonth() + 1;
         const key = `${y}-${String(m).padStart(2, '0')}`;
         const label = `${String(m).padStart(2, '0')}/${y}`;
 
@@ -340,9 +329,8 @@ function calculateMonthlyTrend(entries, months = 12) {
             .filter(e => e.tipo === 'income')
             .reduce((acc, e) => acc + e.monto, 0);
 
-        result.push({ mes: key, label, gastos, ingresos, balance: ingresos - gastos });
-    }
-    return result;
+        return { mes: key, label, gastos, ingresos, balance: ingresos - gastos };
+    });
 }
 
 // --- Gastos recurrentes --------------------------------------------
@@ -370,30 +358,28 @@ function generateRecurringEntries(recurring, entries, month) {
         return [];
     }
 
-    const result = [];
-
-    recurring.forEach(r => {
-        if (!r.activo) return;
-        if (r.diaMes < 1 || r.diaMes > 31) return; // día del mes imposible como dato
+    return recurring.flatMap(r => {
+        if (!r.activo) return [];
+        if (r.diaMes < 1 || r.diaMes > 31) return []; // día del mes imposible como dato
 
         // Verificar fecha inicio
         const [startYear, startMon] = r.fechaInicio.split('-').map(Number);
         if (year < startYear || (year === startYear && mon < startMon)) {
-            return; // aún no empezó
+            return []; // aún no empezó
         }
 
         // El día debe EXISTIR en el mes objetivo: 29/30/31 solo se generan en
         // meses que los tienen (enero 31 sí, febrero 31 no). El recurrente
         // sigue vivo para los meses donde el día sí existe.
         if (r.diaMes > getDaysInMonth(year, mon)) {
-            return;
+            return [];
         }
 
         // En el MES ACTUAL, no generar si el día del recurrente aún no llegó:
         // un entry con fecha futura dentro del mes rompe filtros y órdenes.
         // En meses pasados sí se genera (completa el historial si faltó).
         if (isCurrentMonth && r.diaMes > today) {
-            return;
+            return [];
         }
 
         // Verificar si ya existe entry para este recurrente en este mes
@@ -406,18 +392,14 @@ function generateRecurringEntries(recurring, entries, month) {
             e.fecha === targetDate
         );
 
-        if (!exists) {
-            result.push({
-                tipo: r.tipo,
-                monto: r.monto,
-                categoria: r.categoria,
-                descripcion: r.descripcion,
-                fecha: targetDate
-            });
-        }
+        return exists ? [] : [{
+            tipo: r.tipo,
+            monto: r.monto,
+            categoria: r.categoria,
+            descripcion: r.descripcion,
+            fecha: targetDate
+        }];
     });
-
-    return result;
 }
 
 // --- Inline editing: parseo de datos desde inputs de fila -----------
