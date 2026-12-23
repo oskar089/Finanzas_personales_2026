@@ -496,8 +496,8 @@ function findCustomCategory(categoria, customCategories) {
 }
 
 // Redondea un monto a 2 decimales.
-function roundMoney(amount) {
-    return Math.round(Number(amount) * 100) / 100;
+function roundMoney(monto) {
+    return Math.round(Number(monto) * 100) / 100;
 }
 
 // Suma los montos de los movimientos de un tipo y una categoría dados.
@@ -522,7 +522,10 @@ function getCategoryGrupo(categoria, tipo, customCategories = []) {
     if (tipo === 'savings') return 'ahorro';
     if (tipo === 'income') return '';
     const custom = findCustomCategory(categoria, customCategories);
-    if (custom && GRUPOS.includes(custom.grupo)) return custom.grupo;
+    if (custom && GRUPOS.includes(custom.grupo)) {
+        // El pago real de un fondo anual es un gasto: el ahorro ya se contó al apuntarlo.
+        return custom.grupo === 'ahorro' && hasValidFund(custom) ? 'variable' : custom.grupo;
+    }
     const meta = CATEGORY_META[categoria];
     if (meta && GRUPOS.includes(meta.grupo)) return meta.grupo;
     return 'variable';
@@ -561,10 +564,23 @@ function calculateFundQuota(montoAnual) {
     return isFinite(monto) && monto > 0 ? roundMoney(monto / 12) : 0;
 }
 
+const MAX_EMOJI_SYMBOLS = 4;
+const EMOJI_SYMBOL_PATTERN = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u200D\uFE0F\u20E3])+$/u;
+
+// Un emoji válido: solo símbolos pictográficos (sin letras ni números), hasta MAX_EMOJI_SYMBOLS.
+function isValidEmoji(texto) {
+    const limpio = String(texto ?? '').trim();
+    if (limpio === '') return true;
+    const simbolos = typeof Intl.Segmenter === 'function'
+        ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(limpio), parte => parte.segment)
+        : Array.from(limpio);
+    return simbolos.length <= MAX_EMOJI_SYMBOLS && simbolos.every(simbolo => EMOJI_SYMBOL_PATTERN.test(simbolo));
+}
+
 // Valida una categoría personalizada antes de guardarla. `existingNames` son los
 // nombres con los que no puede coincidir (sin distinguir mayúsculas).
 // Devuelve la lista de errores en español (vacía si es válida).
-function validateCustomCategory({ nombre, tipo, grupo, fondo } = {}, existingNames = []) {
+function validateCustomCategory({ nombre, tipo, grupo, fondo, emoji } = {}, existingNames = []) {
     const errors = [];
     const nombreLimpio = String(nombre ?? '').trim();
     if (!nombreLimpio) {
@@ -574,6 +590,9 @@ function validateCustomCategory({ nombre, tipo, grupo, fondo } = {}, existingNam
     }
     if (!CUSTOM_CATEGORY_TIPOS.includes(tipo)) {
         errors.push('Seleccioná un tipo válido (gasto o ingreso).');
+    }
+    if (!isValidEmoji(emoji)) {
+        errors.push(`El emoji debe ser solo un emoji (sin letras ni números) de hasta ${MAX_EMOJI_SYMBOLS} símbolos.`);
     }
     if (grupo !== undefined && grupo !== '' && !GRUPOS.includes(grupo)) {
         errors.push('El grupo tiene que ser fijo, variable o ahorro.');
@@ -596,9 +615,9 @@ function validateCustomCategory({ nombre, tipo, grupo, fondo } = {}, existingNam
 
 // Copia de la categoría con los campos opcionales indicados: los vacíos se quitan
 // (no se guardan vacíos) y el resto de los campos se conserva tal cual.
-function withCustomCategoryExtras(category, { emoji, grupo, fondo } = {}) {
+function applyCustomCategoryExtras(categoria, { emoji, grupo, fondo } = {}) {
     const sinExtras = Object.fromEntries(
-        Object.entries(category).filter(([key]) => !CUSTOM_CATEGORY_EXTRAS.includes(key))
+        Object.entries(categoria).filter(([key]) => !CUSTOM_CATEGORY_EXTRAS.includes(key))
     );
     return {
         ...sinExtras,
@@ -610,11 +629,11 @@ function withCustomCategoryExtras(category, { emoji, grupo, fondo } = {}) {
 
 // Estado de un fondo anual: lo ahorrado (savings) menos lo pagado (expense) de su categoría,
 // cuánto falta y la cuota sugerida hasta el mes de pago.
-function calculateFundStatus(fund, entries, todayDate = new Date()) {
-    const montoAnual = Number(fund.montoAnual) || 0;
-    const mesPago = Number(fund.mesPago);
-    const ahorrado = sumByTypeAndCategory(entries, 'savings', fund.nombre);
-    const pagado = sumByTypeAndCategory(entries, 'expense', fund.nombre);
+function calculateFundStatus(fondo, entries, todayDate = new Date()) {
+    const montoAnual = Number(fondo.montoAnual) || 0;
+    const mesPago = Number(fondo.mesPago);
+    const ahorrado = sumByTypeAndCategory(entries, 'savings', fondo.nombre);
+    const pagado = sumByTypeAndCategory(entries, 'expense', fondo.nombre);
     const saldo = ahorrado - pagado;
     const faltante = Math.max(0, montoAnual - saldo);
     const porcentaje = montoAnual > 0
@@ -626,8 +645,8 @@ function calculateFundStatus(fund, entries, todayDate = new Date()) {
         ? mesPago - mesActual + 1
         : 12 - mesActual + mesPago + 1);
     return {
-        nombre: fund.nombre,
-        emoji: fund.emoji,
+        nombre: fondo.nombre,
+        emoji: fondo.emoji,
         montoAnual,
         mesPago,
         cuotaMensual: calculateFundQuota(montoAnual),
@@ -646,7 +665,7 @@ function calculatePlannedTotals(customCategories, budgets) {
     // Si una categoría es un fondo anual, su cuota mensual reemplaza al budget
     // (evita contar dos veces el mismo ahorro).
     const fondos = listFunds(customCategories);
-    const nombresFondos = new Set(fondos.map(fund => fund.nombre));
+    const nombresFondos = new Set(fondos.map(fondo => fondo.nombre));
     const desdeBudgets = Object.keys(budgets || {}).reduce((acc, categoria) => {
         // Los presupuestos de ingreso no son gasto ni ahorro: no entran al plan por grupo.
         if (nombresFondos.has(categoria) || getCategoryTipo(categoria, customCategories) === 'income') return acc;
@@ -654,7 +673,7 @@ function calculatePlannedTotals(customCategories, budgets) {
         const grupo = getPlanGroup(categoria, customCategories);
         return isFinite(monto) ? { ...acc, [grupo]: acc[grupo] + monto } : acc;
     }, { fijo: 0, variable: 0, ahorro: 0 });
-    const cuotasFondos = fondos.reduce((acc, fund) => acc + calculateFundQuota(fund.montoAnual), 0);
+    const cuotasFondos = fondos.reduce((acc, fondo) => acc + calculateFundQuota(fondo.montoAnual), 0);
     return { ...desdeBudgets, ahorro: desdeBudgets.ahorro + cuotasFondos };
 }
 
@@ -679,7 +698,7 @@ function calculateProgressPercent(real, planificado) {
 }
 
 // Convierte un mapa { categoria: total } en lista ordenada por total desc (empate: por nombre).
-function toSortedCategoryList(totals) {
+function sortCategoryTotals(totals) {
     return Object.keys(totals)
         .map(categoria => ({ categoria, total: totals[categoria] }))
         .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria));
@@ -732,9 +751,9 @@ function calculateFamilyMonth(entries, month, customCategories = [], budgets = {
         gastos,
         balance: resumen.ingresos - gastos - ahorro,
         porCategoria: {
-            fijo: toSortedCategoryList(resumen.categorias.fijo),
-            variable: toSortedCategoryList(resumen.categorias.variable),
-            ahorro: toSortedCategoryList(resumen.categorias.ahorro)
+            fijo: sortCategoryTotals(resumen.categorias.fijo),
+            variable: sortCategoryTotals(resumen.categorias.variable),
+            ahorro: sortCategoryTotals(resumen.categorias.ahorro)
         },
         porMetodo: resumen.porMetodo,
         planificado: calculatePlannedTotals(customCategories, budgets)
@@ -781,7 +800,7 @@ function getMetodoPagoLabel(metodoPago) {
 }
 
 // Copia de la entry con el método de pago indicado; con '' se quita el campo (no se guarda vacío).
-function withMetodoPago(entry, metodoPago) {
+function setMetodoPago(entry, metodoPago) {
     const sinMetodo = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== 'metodoPago'));
     return metodoPago ? { ...sinMetodo, metodoPago } : sinMetodo;
 }
@@ -864,7 +883,7 @@ if (typeof module !== 'undefined' && module.exports) {
         parseMetodoPagoLabel,
         getMetodoPagoLabel,
         getCategoryTipo,
-        withMetodoPago,
+        setMetodoPago,
         TIPO_EMOJI,
         getCategoryEmoji,
         getCategoryGrupo,
@@ -875,7 +894,7 @@ if (typeof module !== 'undefined' && module.exports) {
         NOMBRES_MESES,
         calculateFundQuota,
         validateCustomCategory,
-        withCustomCategoryExtras,
+        applyCustomCategoryExtras,
         groupCategoriesForPlan,
         calculateProgressPercent
     };
@@ -921,7 +940,7 @@ if (typeof window !== 'undefined') {
     window.parseMetodoPagoLabel = parseMetodoPagoLabel;
     window.getMetodoPagoLabel = getMetodoPagoLabel;
     window.getCategoryTipo = getCategoryTipo;
-    window.withMetodoPago = withMetodoPago;
+    window.setMetodoPago = setMetodoPago;
     window.TIPO_EMOJI = TIPO_EMOJI;
     window.getCategoryEmoji = getCategoryEmoji;
     window.getCategoryGrupo = getCategoryGrupo;
@@ -932,7 +951,7 @@ if (typeof window !== 'undefined') {
     window.NOMBRES_MESES = NOMBRES_MESES;
     window.calculateFundQuota = calculateFundQuota;
     window.validateCustomCategory = validateCustomCategory;
-    window.withCustomCategoryExtras = withCustomCategoryExtras;
+    window.applyCustomCategoryExtras = applyCustomCategoryExtras;
     window.groupCategoriesForPlan = groupCategoriesForPlan;
     window.calculateProgressPercent = calculateProgressPercent;
 }

@@ -320,3 +320,13 @@ html[data-bs-theme="dark"] {
 .budget-group-title.grupo-variable { background-color: var(--family-variable-bg); }
 .budget-group-title.grupo-ahorro { background-color: var(--family-ahorro-bg); }
 .budget-group-title.grupo-ingresos { background-color: var(--family-ingresos-bg); }
+
+/* Pestaña Guía: cada paso en una tarjeta suave (las variables --family-* ya traen su versión oscura) */
+.family-guia-paso {
+    height: 100%;
+    padding: 0.75rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--family-ingresos-strong);
+    background-color: var(--family-ingresos-bg);
+    color: var(--family-texto);
+}

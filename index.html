@@ -252,6 +252,9 @@
                     <li class="nav-item" role="presentation">
                         <button type="button" class="nav-link" id="familyTabFondos" data-bs-toggle="tab" data-bs-target="#familyPaneFondos" role="tab" aria-controls="familyPaneFondos" aria-selected="false" tabindex="-1">🐷 Fondos anuales</button>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" id="familyTabGuia" data-bs-toggle="tab" data-bs-target="#familyPaneGuia" role="tab" aria-controls="familyPaneGuia" aria-selected="false" tabindex="-1">📖 Guía</button>
+                    </li>
                 </ul>
                 <div class="tab-content">
 
@@ -437,6 +440,38 @@
                             </form>
                             <p class="small text-muted mt-2 mb-0">💡 Cuando pagues el gasto real, cargalo como un <strong>Gasto</strong> normal con la misma categoría: se descuenta del saldo del fondo.</p>
                         </div>
+                    </div>
+
+                    <!-- Pestaña Guía: resumen de los pasos clave (contenido fijo, sin datos del usuario) -->
+                    <div class="tab-pane fade" id="familyPaneGuia" role="tabpanel" aria-labelledby="familyTabGuia" tabindex="0">
+                        <p class="small mb-3">Los totales, las barras y los gráficos se calculan solos a partir de tus movimientos: corregí o agregá lo que necesites y todo se actualiza.</p>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">💳 1. Registrar con método de pago</h3>
+                                    <p class="small mb-0">En <strong>Cargar gasto</strong> elegí el tipo (💸 Gasto, 💰 Ingreso o 🏦 Ahorro), completá monto, categoría, descripción y fecha, y en <strong>Método de pago</strong> elegí Efectivo o Banco. Tocá <strong>Guardar</strong>. Después lo podés cambiar en la columna <strong>Pago</strong> de Movimientos.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">✏️ 2. Editar el plan del mes</h3>
+                                    <p class="small mb-0">En la pestaña <strong>Mensual</strong> tocá <strong>✏️ Editar plan</strong> y anotá el tope mensual de cada categoría (agrupadas en Fijos, Variables, Ahorro e Ingresos). La pestaña <strong>Anual</strong> lo multiplica por 12.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">🐷 3. Crear un gasto anual y apuntar el ahorro</h3>
+                                    <p class="small mb-0">En <strong>Fondos anuales</strong> tocá <strong>➕ Nuevo gasto anual</strong>, escribí el nombre, marcá <em>Es un gasto anual (fondo de ahorro)</em> e indicá monto anual y mes de pago. Cada mes, en <strong>✍️ Apuntar ahorro</strong>, elegí el fondo y el monto y tocá <strong>💾 Apuntar</strong>. El mes del pago, cargá el Gasto con esa misma categoría.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">📝 4. Corregir una descripción</h3>
+                                    <p class="small mb-0">En <strong>Movimientos</strong> tocá ✏️ en la fila (o hacé doble clic en la celda), cambiá el texto y apretá Enter; Escape cancela. Las categorías no se renombran: creá una nueva en <strong>🏷️ Categorías</strong> y cambiá la categoría de cada movimiento.</p>
+                                </div>
+                            </div>
+                        </div>
+                        <a href="docs/MANUAL.md" id="familyGuiaManualLink" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener">📘 Abrir el manual completo<span class="visually-hidden"> (se abre en una pestaña nueva)</span></a>
                     </div>
 
                 </div>

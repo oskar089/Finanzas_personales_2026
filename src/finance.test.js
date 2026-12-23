@@ -1621,7 +1621,7 @@ describe('calculateFamilyMonth() - presupuesto sobre una categoría que es fondo
     });
 });
 
-describe('getMetodoPagoLabel() y withMetodoPago()', () => {
+describe('getMetodoPagoLabel() y setMetodoPago()', () => {
     it('getMetodoPagoLabel devuelve la etiqueta o vacío', () => {
         expect(finance.getMetodoPagoLabel('efectivo')).toBe('Efectivo');
         expect(finance.getMetodoPagoLabel('banco')).toBe('Banco');
@@ -1629,15 +1629,15 @@ describe('getMetodoPagoLabel() y withMetodoPago()', () => {
         expect(finance.getMetodoPagoLabel(undefined)).toBe('');
     });
 
-    it('withMetodoPago agrega el campo sin mutar la entry original', () => {
+    it('setMetodoPago agrega el campo sin mutar la entry original', () => {
         const entry = { id: 'a', monto: 5 };
-        const result = finance.withMetodoPago(entry, 'banco');
+        const result = finance.setMetodoPago(entry, 'banco');
         expect(result).toEqual({ id: 'a', monto: 5, metodoPago: 'banco' });
         expect(entry).toEqual({ id: 'a', monto: 5 });
     });
 
-    it("withMetodoPago con '' quita el campo existente", () => {
-        const result = finance.withMetodoPago({ id: 'a', metodoPago: 'efectivo' }, '');
+    it("setMetodoPago con '' quita el campo existente", () => {
+        const result = finance.setMetodoPago({ id: 'a', metodoPago: 'efectivo' }, '');
         expect(result).toEqual({ id: 'a' });
         expect('metodoPago' in result).toBe(false);
     });
@@ -1754,18 +1754,18 @@ describe('validateCustomCategory()', () => {
     });
 });
 
-describe('withCustomCategoryExtras()', () => {
+describe('applyCustomCategoryExtras()', () => {
     const base = { nombre: 'Cumpleaños familia', tipo: 'expense', createdAt: '2026-01-01T00:00:00.000Z' };
 
     it('agrega solo los campos opcionales informados', () => {
-        expect(finance.withCustomCategoryExtras(base, { emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } }))
+        expect(finance.applyCustomCategoryExtras(base, { emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } }))
             .toEqual({ ...base, emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } });
-        expect(finance.withCustomCategoryExtras(base, { emoji: '', grupo: '', fondo: null })).toEqual(base);
+        expect(finance.applyCustomCategoryExtras(base, { emoji: '', grupo: '', fondo: null })).toEqual(base);
     });
 
     it('al editar reemplaza o quita los campos opcionales y conserva los demás', () => {
         const actual = { ...base, emoji: '🎈', grupo: 'variable', fondo: { montoAnual: 600, mesPago: 10 } };
-        const r = finance.withCustomCategoryExtras(actual, { emoji: '', grupo: 'fijo', fondo: null });
+        const r = finance.applyCustomCategoryExtras(actual, { emoji: '', grupo: 'fijo', fondo: null });
         expect(r).toEqual({ ...base, grupo: 'fijo' });
         expect('emoji' in r).toBe(false);
         expect('fondo' in r).toBe(false);
@@ -1773,7 +1773,7 @@ describe('withCustomCategoryExtras()', () => {
 
     it('no muta la categoría original', () => {
         const actual = { ...base, emoji: '🎈' };
-        finance.withCustomCategoryExtras(actual, { emoji: '🎂' });
+        finance.applyCustomCategoryExtras(actual, { emoji: '🎂' });
         expect(actual).toEqual({ ...base, emoji: '🎈' });
     });
 });
@@ -1869,5 +1869,49 @@ describe('calculateProgressPercent()', () => {
         expect(finance.calculateProgressPercent(NaN, 100)).toBe(0);
         expect(finance.calculateProgressPercent(-20, 100)).toBe(0);
         expect(finance.calculateProgressPercent(undefined, undefined)).toBe(0);
+    });
+});
+
+describe('getCategoryGrupo() - pago real de un fondo anual', () => {
+    it('un gasto en una categoría-fondo con grupo "ahorro" cuenta como variable (el ahorro ya se contó al apuntarlo)', () => {
+        const customs = [{ nombre: 'Seguro auto', tipo: 'expense', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } }];
+        expect(finance.getCategoryGrupo('Seguro auto', 'expense', customs)).toBe('variable');
+    });
+
+    it('un fondo con grupo fijo conserva su grupo; una categoría común con grupo ahorro sigue siendo ahorro', () => {
+        const customs = [
+            { nombre: 'Seguro auto', tipo: 'expense', grupo: 'fijo', fondo: { montoAnual: 1200, mesPago: 12 } },
+            { nombre: 'Colchón', tipo: 'expense', grupo: 'ahorro' }
+        ];
+        expect(finance.getCategoryGrupo('Seguro auto', 'expense', customs)).toBe('fijo');
+        expect(finance.getCategoryGrupo('Colchón', 'expense', customs)).toBe('ahorro');
+    });
+
+    it('el pago real del fondo no infla el total de ahorro del mes', () => {
+        const customs = [{ nombre: 'Seguro auto', tipo: 'expense', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } }];
+        const entries = [
+            { id: 'a', tipo: 'savings', categoria: 'Seguro auto', monto: 100, fecha: '2026-12-01' },
+            { id: 'b', tipo: 'expense', categoria: 'Seguro auto', monto: 1200, fecha: '2026-12-15' }
+        ];
+        const r = finance.calculateFamilyMonth(entries, '2026-12', customs);
+        expect(r.ahorro).toBe(100);
+        expect(r.variable).toBe(1200);
+    });
+});
+
+describe('validateCustomCategory() - emoji', () => {
+    const base = { nombre: 'Nueva', tipo: 'expense' };
+
+    it('acepta vacío, un emoji simple, con variación y secuencias unidas', () => {
+        for (const emoji of ['', undefined, '🎂', '🏠', '❤️', '👨‍👩‍👧', '👍🏽']) {
+            expect(finance.validateCustomCategory({ ...base, emoji }, [])).toEqual([]);
+        }
+    });
+
+    it('rechaza letras, números, texto largo o demasiados emojis', () => {
+        for (const emoji of ['abc', '12', 'torta 🎂', '🎂🎂🎂🎂🎂🎂🎂🎂🎂']) {
+            const errors = finance.validateCustomCategory({ ...base, emoji }, []);
+            expect(errors, emoji).toContain('El emoji debe ser solo un emoji (sin letras ni números) de hasta 4 símbolos.');
+        }
     });
 });

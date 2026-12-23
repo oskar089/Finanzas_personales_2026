@@ -220,7 +220,7 @@ test('categoría con fondo anual: se crea con emoji y grupo, persiste tras recar
     await expect(modal.getByLabel('Monto anual')).toBeHidden();
     await modal.getByLabel('Nombre de la categoría').fill('Cumpleaños familia');
     await modal.getByLabel('Emoji (opcional)').fill('🎂');
-    await modal.getByLabel('Grupo', { exact: true }).selectOption('ahorro');
+    await modal.getByLabel('Grupo', { exact: true }).selectOption('fijo');
     await modal.getByLabel('Es un gasto anual (fondo de ahorro)').check();
     await modal.getByLabel('Monto anual').fill('1200');
     await modal.getByLabel('Mes de pago').selectOption({ label: 'Diciembre' });
@@ -230,7 +230,7 @@ test('categoría con fondo anual: se crea con emoji y grupo, persiste tras recar
     // La lista muestra emoji, nombre, grupo y el detalle del fondo; el formulario queda limpio
     const lista = page.locator('#customExpenseCats');
     await expect(lista).toContainText('🎂 Cumpleaños familia');
-    await expect(lista).toContainText('Ahorro');
+    await expect(lista).toContainText('Fijo');
     await expect(lista).toContainText('en Diciembre (cuota €100,00/mes)');
     await expect(modal.getByLabel('Nombre de la categoría')).toHaveValue('');
 
@@ -417,6 +417,41 @@ test('presupuesto familiar: cambiar de pestaña no genera errores de consola ni 
     await expect(page.locator('#familyFijoReal')).toHaveText('');
     await expect(page.locator('#familyAnnualBody')).toBeEmpty();
     await expect(page.locator('#familyFundsBody')).toBeEmpty();
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('presupuesto familiar: la pestaña Guía muestra los pasos clave y el enlace al manual', async ({ page }) => {
+    const errors = [];
+    page.on('console', msg => {
+        if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
+    });
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+    await setupPassphrase(page);
+
+    // Cuarta pestaña con el mismo patrón accesible que las demás
+    const tab = page.getByRole('tab', { name: '📖 Guía' });
+    await expect(tab).toHaveAttribute('aria-selected', 'false');
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const panel = page.getByRole('tabpanel', { name: '📖 Guía' });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('heading')).toHaveText([
+        '💳 1. Registrar con método de pago',
+        '✏️ 2. Editar el plan del mes',
+        '🐷 3. Crear un gasto anual y apuntar el ahorro',
+        '📝 4. Corregir una descripción'
+    ]);
+
+    // Enlace al manual completo: abre en pestaña nueva sin dar acceso a window.opener
+    const enlace = panel.getByRole('link', { name: /Abrir el manual completo/ });
+    await expect(enlace).toBeVisible();
+    await expect(enlace).toHaveAttribute('href', 'docs/MANUAL.md');
+    await expect(enlace).toHaveAttribute('target', '_blank');
+    await expect(enlace).toHaveAttribute('rel', /noopener/);
+    // El manual existe y se sirve junto a la app
+    const manual = await page.request.get('/docs/MANUAL.md');
+    expect(manual.ok()).toBe(true);
 
     expect(errors, errors.join('\n')).toEqual([]);
 });

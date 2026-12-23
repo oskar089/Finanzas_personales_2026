@@ -9,6 +9,7 @@ const MIME = {
     '.js': 'application/javascript',
     '.json': 'application/json',
     '.svg': 'image/svg+xml',
+    '.md': 'text/markdown; charset=utf-8',
     '.png': 'image/png',
     '.ico': 'image/x-icon',
     '.woff': 'font/woff',

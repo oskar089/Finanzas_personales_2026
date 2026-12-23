@@ -176,9 +176,9 @@ function formatGrupoLabel(grupo) {
 }
 
 // Texto del fondo anual: "Fondo anual: <monto> en <mes> (cuota <x>/mes)".
-function describeCustomCategoryFund(fund) {
-    const cuota = fmt(calculateFundQuota(fund.montoAnual));
-    return `Fondo anual: ${fmt(fund.montoAnual)} en ${NOMBRES_MESES[fund.mesPago - 1]} (cuota ${cuota}/mes)`;
+function describeCustomCategoryFund(fondo) {
+    const cuota = fmt(calculateFundQuota(fondo.montoAnual));
+    return `Fondo anual: ${fmt(fondo.montoAnual)} en ${NOMBRES_MESES[fondo.mesPago - 1]} (cuota ${cuota}/mes)`;
 }
 
 // Una categoría personalizada: emoji + nombre, grupo, fondo anual y botones editar/eliminar.
@@ -186,7 +186,7 @@ function renderCustomCategoryItem(categoria, fondos) {
     const nombre = escapeHTML(categoria.nombre);
     const emoji = escapeHTML(getCategoryEmoji(categoria.nombre, categoria.tipo, customCategories));
     const grupo = categoria.tipo === 'expense' ? getCategoryGrupo(categoria.nombre, 'expense', customCategories) : '';
-    const fondo = fondos.find(fund => fund.nombre === categoria.nombre);
+    const fondo = fondos.find(candidate => candidate.nombre === categoria.nombre);
     const grupoBadge = grupo ? `<span class="badge grupo-badge grupo-${grupo}">${formatGrupoLabel(grupo)}</span>` : '';
     const fondoDetalle = fondo ? `<span class="fondo-detalle small">${escapeHTML(describeCustomCategoryFund(fondo))}</span>` : '';
     return `
@@ -308,13 +308,13 @@ async function saveCustomCategoryEdit() {
     }
     const datos = readCustomCategoryForm();
     const otrosNombres = getMergedCategories().filter(c => c.toLowerCase() !== nombre.toLowerCase());
-    const errores = validateCustomCategory({ ...datos, nombre: actual.nombre, tipo: actual.tipo }, otrosNombres);
-    if (errores.length > 0) {
-        toast.showError(errores.join(' '));
+    const errors = validateCustomCategory({ ...datos, nombre: actual.nombre, tipo: actual.tipo }, otrosNombres);
+    if (errors.length > 0) {
+        toast.showError(errors.join(' '));
         return;
     }
 
-    const actualizada = withCustomCategoryExtras(actual, datos);
+    const actualizada = applyCustomCategoryExtras(actual, datos);
     const next = customCategories.map(c => (c === actual ? actualizada : c));
     try {
         await persistCustomCategories(next);
@@ -353,14 +353,14 @@ function renderManageCategoriesModal() {
 async function addCustomCategory() {
     const datos = readCustomCategoryForm();
     const { nombre } = datos;
-    const errores = validateCustomCategory(datos, getMergedCategories());
-    if (errores.length > 0) {
-        toast.showError(errores.join(' '));
+    const errors = validateCustomCategory(datos, getMergedCategories());
+    if (errors.length > 0) {
+        toast.showError(errors.join(' '));
         return;
     }
 
     // Emoji, grupo y fondo se guardan solo si se informaron (campos opcionales).
-    const next = [...customCategories, withCustomCategoryExtras({
+    const next = [...customCategories, applyCustomCategoryExtras({
         nombre,
         tipo: datos.tipo,
         createdAt: new Date().toISOString()
@@ -444,11 +444,9 @@ function setupManageCategoriesModal() {
 
     document.getElementById('newCatTipo').addEventListener('change', updateCustomCategoryFormVisibility);
 
-    // Un fondo anual se planifica como ahorro: se propone ese grupo al marcarlo.
-    function handleNewCatEsFondoChange(e) {
-        if (e.target.checked) {
-            document.getElementById('newCatGrupo').value = 'ahorro';
-        }
+    // Un fondo anual se planifica como ahorro, pero su grupo es el del pago real
+    // (fijo o variable): lo apartado se apunta aparte como Ahorro.
+    function handleNewCatEsFondoChange() {
         updateCustomCategoryFormVisibility();
     }
 
@@ -950,7 +948,7 @@ const RESET_CONFIRM_WORD = 'BORRAR';
 const TIPO_LABELS = { expense: 'Gasto', income: 'Ingreso', savings: 'Ahorro' };
 
 // Texto del badge de un tipo (ícono + etiqueta); un tipo desconocido se muestra como gasto.
-function tipoBadgeText(tipo) {
+function formatTipoBadge(tipo) {
     const key = TIPO_LABELS[tipo] ? tipo : 'expense';
     return `${TIPO_EMOJI[key]} ${TIPO_LABELS[key]}`;
 }
@@ -1217,7 +1215,7 @@ function renderMetodoPagoOptions(selected) {
 async function saveEntryMetodoPago(entryId, metodoPago) {
     const metodo = normalizeMetodoPago(metodoPago);
     await enqueueWrite(async () => {
-        const next = entries.map(e => (e.id === entryId ? withMetodoPago(e, metodo) : e));
+        const next = entries.map(e => (e.id === entryId ? setMetodoPago(e, metodo) : e));
         try {
             await saveToStorage(next);
             entries = next;
@@ -1234,7 +1232,7 @@ async function saveEntryMetodoPago(entryId, metodoPago) {
 // --- Emoji por categoría --------------------------------------------
 
 // Texto visible de una categoría con su emoji delante (ya escapado para HTML).
-function categoryWithEmoji(categoria, tipo) {
+function formatCategoryWithEmoji(categoria, tipo) {
     return `${escapeHTML(getCategoryEmoji(categoria, tipo, customCategories))} ${escapeHTML(categoria)}`;
 }
 
@@ -1257,7 +1255,7 @@ function renderCategories() {
     const filterSelect = document.getElementById('filterCategory');
     const cats = getMergedCategories();
     // El value queda con el nombre plano (filtros y storage no cambian); el texto lleva el emoji.
-    const options = cats.map(c => `<option value="${escapeHTML(c)}">${categoryWithEmoji(c, getCategoryTipo(c, customCategories))}</option>`).join('');
+    const options = cats.map(c => `<option value="${escapeHTML(c)}">${formatCategoryWithEmoji(c, getCategoryTipo(c, customCategories))}</option>`).join('');
     datalist.innerHTML = options;
     // El filtro de categoría arranca con la opción "Todas"
     filterSelect.innerHTML = '<option value="">Todas</option>' + options;
@@ -1345,7 +1343,7 @@ function renderEditableCell(entry, field, value) {
     if (field === 'tipo') {
         const options = Object.keys(TIPO_LABELS).map(val => ({
             val,
-            label: tipoBadgeText(val),
+            label: formatTipoBadge(val),
             sel: entry.tipo === val ? ' selected' : ''
         }));
         const opts = options.map(o => `<option value="${o.val}"${o.sel}>${o.label}</option>`).join('');
@@ -1417,7 +1415,7 @@ function renderTable() {
     tbody.innerHTML = sorted.map(e => {
         const isIncome = e.tipo === 'income';
         const badgeClass = isIncome ? 'bg-success' : e.tipo === 'savings' ? 'bg-warning text-dark' : 'bg-danger';
-        const badgeText = tipoBadgeText(e.tipo);
+        const badgeText = formatTipoBadge(e.tipo);
         const montoClass = isIncome ? 'text-success fw-bold' : 'monto';
 
         // Determinar si esta fila está en modo edición inline
@@ -1426,7 +1424,7 @@ function renderTable() {
         const isRowEdit = isInlineEditing && inlineEditField === null;
 
         // Badge de presupuesto para gastos
-        const catText = categoryWithEmoji(e.categoria, e.tipo);
+        const catText = formatCategoryWithEmoji(e.categoria, e.tipo);
         let catBadge = `<span class="badge bg-secondary">${catText}</span>`;
         if (!isIncome && budgetMap[e.categoria]) {
             const bp = budgetMap[e.categoria];
@@ -1953,7 +1951,7 @@ function setupBudgetModal() {
         const value = budgets[cat] || '';
         return `
             <div class="col-md-6">
-                <label class="form-label" for="budget-${index}">${categoryWithEmoji(cat, getCategoryTipo(cat, customCategories))}</label>
+                <label class="form-label" for="budget-${index}">${formatCategoryWithEmoji(cat, getCategoryTipo(cat, customCategories))}</label>
                 <div class="input-group">
                     <span class="input-group-text">€</span>
                     <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
@@ -2000,9 +1998,9 @@ function setupBudgetModal() {
         const inputs = [...document.querySelectorAll('.budget-input')];
         // Los fondos no tienen input: se conserva su presupuesto previo para no perderlo al guardar.
         const nombresFondos = listFunds(customCategories).map(fondo => fondo.nombre);
-        const budgetsDeFondos = Object.entries(budgets).filter(([cat]) => nombresFondos.includes(cat));
+        const presupuestosFondos = Object.entries(budgets).filter(([cat]) => nombresFondos.includes(cat));
         const newBudgets = Object.fromEntries([
-            ...budgetsDeFondos,
+            ...presupuestosFondos,
             ...inputs
                 .filter(input => input.value && parseAmount(input.value) > 0)
                 .map(input => [input.dataset.category, parseAmount(input.value)])
@@ -2053,6 +2051,7 @@ async function checkAndGenerateRecurring() {
     const today = now.getDate();
     let markersChanged = false;
 
+    // Se usa push a propósito: los await del bucle obligan a procesar cada recurrente en orden.
     const updated = [];
     for (const r of recurring) {
         let allSaved = true;
@@ -2100,7 +2099,7 @@ function renderRecurring() {
     emptyEl.classList.add('d-none');
     container.innerHTML = recurring.map(r => {
         const tipoBadge = r.tipo === 'income' ? 'bg-success' : 'bg-danger';
-        const tipoText = tipoBadgeText(r.tipo);
+        const tipoText = formatTipoBadge(r.tipo);
         const activoBadge = r.activo ? 'bg-success' : 'bg-secondary';
         const activoText = r.activo ? 'Activo' : 'Inactivo';
 
