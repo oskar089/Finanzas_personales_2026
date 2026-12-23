@@ -200,3 +200,60 @@ test('método de pago: se elige en el alta, se cambia en la fila y persiste tras
 
     expect(errors, errors.join('\n')).toEqual([]);
 });
+
+test('categoría con fondo anual: se crea con emoji y grupo, persiste tras recargar y se edita', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+
+    await page.goto('/');
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+
+    // Alta de la categoría de gasto con emoji, grupo Ahorro y fondo anual (labels asociados)
+    await page.locator('#btnManageCategories').click();
+    const modal = page.locator('#categoriesModal');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByLabel('Monto anual')).toBeHidden();
+    await modal.getByLabel('Nombre de la categoría').fill('Cumpleaños familia');
+    await modal.getByLabel('Emoji (opcional)').fill('🎂');
+    await modal.getByLabel('Grupo', { exact: true }).selectOption('ahorro');
+    await modal.getByLabel('Es un gasto anual (fondo de ahorro)').check();
+    await modal.getByLabel('Monto anual').fill('1200');
+    await modal.getByLabel('Mes de pago').selectOption({ label: 'Diciembre' });
+    await expect(page.locator('#newCatCuota')).toHaveText('Cuota mensual sugerida: €100,00');
+    await page.locator('#btnAddCustomCat').click();
+
+    // La lista muestra emoji, nombre, grupo y el detalle del fondo; el formulario queda limpio
+    const lista = page.locator('#customExpenseCats');
+    await expect(lista).toContainText('🎂 Cumpleaños familia');
+    await expect(lista).toContainText('Ahorro');
+    await expect(lista).toContainText('en Diciembre (cuota €100,00/mes)');
+    await expect(modal.getByLabel('Nombre de la categoría')).toHaveValue('');
+
+    // Recarga + desbloqueo: la categoría y su fondo persisten
+    await page.reload();
+    await page.locator('#unlockPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnUnlock').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+    await page.locator('#btnManageCategories').click();
+    await expect(modal).toBeVisible();
+    await expect(lista).toContainText('🎂 Cumpleaños familia');
+    await expect(lista).toContainText('cuota €100,00/mes');
+
+    // Edición: el nombre queda de solo lectura y se cambia el monto anual
+    await modal.getByLabel('Editar Cumpleaños familia').click();
+    await expect(modal.getByLabel('Nombre de la categoría')).toHaveValue('Cumpleaños familia');
+    await expect(modal.getByLabel('Nombre de la categoría')).toHaveJSProperty('readOnly', true);
+    await expect(modal.getByLabel('Monto anual')).toHaveValue('1200');
+    await modal.getByLabel('Monto anual').fill('2400');
+    await page.locator('#btnSaveCustomCatEdit').click();
+    await expect(lista).toContainText('cuota €200,00/mes');
+    await expect(page.locator('#btnAddCustomCat')).toBeVisible();
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});

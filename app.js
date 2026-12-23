@@ -24,7 +24,7 @@ let filterSearch = '';      // búsqueda en descripción/categoría
 let inlineEditingId = null; // null = sin edición inline, string = ID de la fila en edición
 let inlineEditField = null; // null = edición de fila completa, string = campo individual
 let searchDebounceTimer = null;
-let customCategories = [];  // [{ nombre, tipo: 'expense'|'income', createdAt }] definidas por el usuario
+let customCategories = [];  // [{ nombre, tipo: 'expense'|'income', createdAt, emoji?, grupo?, fondo?: { montoAnual, mesPago } }] definidas por el usuario
 let aiSettings = null;      // configuración activa de IA (cargada desde storage)
 
 // --- Persistencia -------------------------------------------------
@@ -148,19 +148,196 @@ async function loadApplicationState() {
 
 // --- Modal gestionar categorías ------------------------------------
 
+// Nombre de la categoría personalizada que se está editando (null = alta de una nueva).
+let editingCustomCategoryName = null;
+
+// Controles del formulario de categorías personalizadas.
+function getCustomCategoryFormElements() {
+    return {
+        tipoSelect: document.getElementById('newCatTipo'),
+        nameInput: document.getElementById('newCatName'),
+        emojiInput: document.getElementById('newCatEmoji'),
+        grupoGroup: document.getElementById('newCatGrupoGroup'),
+        grupoSelect: document.getElementById('newCatGrupo'),
+        fondoGroup: document.getElementById('newCatFondoGroup'),
+        fondoCheckbox: document.getElementById('newCatEsFondo'),
+        fondoFields: document.getElementById('newCatFondoFields'),
+        montoAnualInput: document.getElementById('newCatMontoAnual'),
+        mesPagoSelect: document.getElementById('newCatMesPago'),
+        cuotaText: document.getElementById('newCatCuota'),
+        addButton: document.getElementById('btnAddCustomCat'),
+        editActions: document.getElementById('customCatEditActions')
+    };
+}
+
+// Etiqueta legible de un grupo ('fijo' -> 'Fijo').
+function formatGrupoLabel(grupo) {
+    return grupo ? grupo.charAt(0).toUpperCase() + grupo.slice(1) : '';
+}
+
+// Texto del fondo anual: "Fondo anual: <monto> en <mes> (cuota <x>/mes)".
+function describeCustomCategoryFund(fund) {
+    const cuota = fmt(calculateFundQuota(fund.montoAnual));
+    return `Fondo anual: ${fmt(fund.montoAnual)} en ${NOMBRES_MESES[fund.mesPago - 1]} (cuota ${cuota}/mes)`;
+}
+
+// Una categoría personalizada: emoji + nombre, grupo, fondo anual y botones editar/eliminar.
+function renderCustomCategoryItem(categoria, fondos) {
+    const nombre = escapeHTML(categoria.nombre);
+    const emoji = escapeHTML(getCategoryEmoji(categoria.nombre, categoria.tipo, customCategories));
+    const grupo = categoria.tipo === 'expense' ? getCategoryGrupo(categoria.nombre, 'expense', customCategories) : '';
+    const fondo = fondos.find(fund => fund.nombre === categoria.nombre);
+    const grupoBadge = grupo ? `<span class="badge grupo-badge grupo-${grupo}">${formatGrupoLabel(grupo)}</span>` : '';
+    const fondoDetalle = fondo ? `<span class="fondo-detalle small">${escapeHTML(describeCustomCategoryFund(fondo))}</span>` : '';
+    return `
+        <div class="custom-cat-item d-flex flex-wrap align-items-center gap-2 mb-2">
+            <span class="fw-semibold">${emoji} ${nombre}</span>
+            ${grupoBadge}
+            ${fondoDetalle}
+            <button type="button" class="btn btn-outline-secondary btn-sm ms-auto"
+                aria-label="Editar ${nombre}" data-edit-category="${nombre}">✏️ Editar</button>
+            <button type="button" class="btn-close btn-sm p-0 btn-close-xs"
+                 aria-label="Eliminar ${nombre}"
+                data-delete-category="${nombre}"></button>
+        </div>
+    `;
+}
+
 function renderCustomCategoryGroup(tipo) {
     const items = customCategories.filter(c => c.tipo === tipo);
     if (items.length === 0) {
         return '<p class="text-muted small mb-2">Sin categorías personalizadas.</p>';
     }
-    return items.map(c => `
-        <span class="badge text-bg-secondary me-1 mb-1 d-inline-flex align-items-center gap-1">
-            ${escapeHTML(c.nombre)}
-            <button type="button" class="btn-close btn-close-white btn-sm p-0 btn-close-xs"
-                 aria-label="Eliminar ${escapeHTML(c.nombre)}"
-                data-delete-category="${escapeHTML(c.nombre)}"></button>
-        </span>
-    `).join('');
+    const fondos = listFunds(customCategories);
+    return items.map(c => renderCustomCategoryItem(c, fondos)).join('');
+}
+
+// Llena los selects de grupo (GRUPOS) y mes de pago (NOMBRES_MESES, valores 1..12).
+function populateCustomCategorySelects() {
+    const { grupoSelect, mesPagoSelect } = getCustomCategoryFormElements();
+    grupoSelect.innerHTML = GRUPOS.map(grupo =>
+        `<option value="${grupo}"${grupo === 'variable' ? ' selected' : ''}>${formatGrupoLabel(grupo)}</option>`
+    ).join('');
+    mesPagoSelect.innerHTML = NOMBRES_MESES.map((mes, index) =>
+        `<option value="${index + 1}">${mes}</option>`
+    ).join('');
+}
+
+// Cuota mensual sugerida en vivo: monto anual / 12.
+function updateFondoCuotaPreview() {
+    const { montoAnualInput, cuotaText } = getCustomCategoryFormElements();
+    cuotaText.textContent = `Cuota mensual sugerida: ${fmt(calculateFundQuota(parseAmount(montoAnualInput.value)))}`;
+}
+
+// Grupo y fondo anual solo aplican a categorías de gasto; los campos del fondo, solo si está marcado.
+function updateCustomCategoryFormVisibility() {
+    const { tipoSelect, grupoGroup, fondoGroup, fondoCheckbox, fondoFields } = getCustomCategoryFormElements();
+    const esGasto = tipoSelect.value === 'expense';
+    grupoGroup.classList.toggle('d-none', !esGasto);
+    fondoGroup.classList.toggle('d-none', !esGasto);
+    fondoFields.classList.toggle('d-none', !(esGasto && fondoCheckbox.checked));
+    updateFondoCuotaPreview();
+}
+
+// Lee el formulario; grupo y fondo se ignoran si la categoría no es de gasto.
+function readCustomCategoryForm() {
+    const { tipoSelect, nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    const tipo = tipoSelect.value;
+    const esGasto = tipo === 'expense';
+    return {
+        nombre: nameInput.value.trim(),
+        tipo,
+        emoji: emojiInput.value.trim(),
+        grupo: esGasto ? grupoSelect.value : '',
+        fondo: esGasto && fondoCheckbox.checked
+            ? { montoAnual: parseAmount(montoAnualInput.value), mesPago: Number(mesPagoSelect.value) }
+            : null
+    };
+}
+
+// Muestra "+ Agregar" (alta) o "Guardar cambios"/"Cancelar" (edición).
+function showCustomCategoryEditMode(editando) {
+    const { tipoSelect, nameInput, addButton, editActions } = getCustomCategoryFormElements();
+    tipoSelect.disabled = editando;
+    nameInput.readOnly = editando;
+    addButton.classList.toggle('d-none', editando);
+    editActions.classList.toggle('d-none', !editando);
+}
+
+// Vuelve el formulario al modo alta con los campos vacíos (conserva el tipo elegido).
+function resetCustomCategoryForm() {
+    const { nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    editingCustomCategoryName = null;
+    nameInput.value = '';
+    emojiInput.value = '';
+    grupoSelect.value = 'variable';
+    fondoCheckbox.checked = false;
+    montoAnualInput.value = '';
+    mesPagoSelect.value = '1';
+    showCustomCategoryEditMode(false);
+    updateCustomCategoryFormVisibility();
+}
+
+// Carga una categoría personalizada en el formulario para editar emoji, grupo y fondo.
+// El nombre no se puede cambiar: los movimientos guardan la categoría por nombre.
+function startCustomCategoryEdit(nombre) {
+    const categoria = customCategories.find(c => c.nombre === nombre);
+    if (!categoria) return;
+    const { tipoSelect, nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    const fondo = listFunds([categoria])[0];
+    editingCustomCategoryName = categoria.nombre;
+    tipoSelect.value = categoria.tipo;
+    nameInput.value = categoria.nombre;
+    emojiInput.value = categoria.emoji || '';
+    grupoSelect.value = GRUPOS.includes(categoria.grupo) ? categoria.grupo : 'variable';
+    fondoCheckbox.checked = Boolean(fondo);
+    montoAnualInput.value = fondo ? String(fondo.montoAnual) : '';
+    mesPagoSelect.value = fondo ? String(fondo.mesPago) : '1';
+    showCustomCategoryEditMode(true);
+    updateCustomCategoryFormVisibility();
+    emojiInput.focus();
+}
+
+// Guarda los cambios de emoji, grupo y fondo de la categoría en edición (persist-first).
+async function saveCustomCategoryEdit() {
+    const nombre = editingCustomCategoryName;
+    const actual = customCategories.find(c => c.nombre === nombre);
+    if (!actual) {
+        resetCustomCategoryForm();
+        return;
+    }
+    const datos = readCustomCategoryForm();
+    const otrosNombres = getMergedCategories().filter(c => c.toLowerCase() !== nombre.toLowerCase());
+    const errores = validateCustomCategory({ ...datos, nombre: actual.nombre, tipo: actual.tipo }, otrosNombres);
+    if (errores.length > 0) {
+        toast.showError(errores.join(' '));
+        return;
+    }
+
+    const actualizada = withCustomCategoryExtras(actual, datos);
+    const next = customCategories.map(c => (c === actual ? actualizada : c));
+    try {
+        await persistCustomCategories(next);
+    } catch (err) {
+        console.error('No se pudo actualizar la categoría.', err);
+        toast.showError('No se pudo actualizar la categoría.');
+        return;
+    }
+    // Solo se limpia el formulario si el guardado tuvo éxito.
+    customCategories = next;
+    resetCustomCategoryForm();
+    renderManageCategoriesModal();
+    refreshAfterCategoryChange();
+    toast.showSuccess(`Categoría "${nombre}" actualizada.`);
+}
+
+// Enter o botón: agrega una categoría nueva o guarda la edición en curso.
+function submitCustomCategoryForm() {
+    if (editingCustomCategoryName !== null) {
+        saveCustomCategoryEdit();
+    } else {
+        addCustomCategory();
+    }
 }
 
 function renderManageCategoriesModal() {
@@ -174,28 +351,20 @@ function renderManageCategoriesModal() {
 }
 
 async function addCustomCategory() {
-    const tipoSelect = document.getElementById('newCatTipo');
-    const nameInput = document.getElementById('newCatName');
-    const nombre = nameInput.value.trim();
-
-    if (!nombre) {
-        toast.showError('Escribí el nombre de la categoría.');
+    const datos = readCustomCategoryForm();
+    const { nombre } = datos;
+    const errores = validateCustomCategory(datos, getMergedCategories());
+    if (errores.length > 0) {
+        toast.showError(errores.join(' '));
         return;
     }
 
-    const duplicate = getMergedCategories().some(
-        c => c.toLowerCase() === nombre.toLowerCase()
-    );
-    if (duplicate) {
-        toast.showWarning(`La categoría "${nombre}" ya existe.`);
-        return;
-    }
-
-    const next = [...customCategories, {
+    // Emoji, grupo y fondo se guardan solo si se informaron (campos opcionales).
+    const next = [...customCategories, withCustomCategoryExtras({
         nombre,
-        tipo: tipoSelect.value,
+        tipo: datos.tipo,
         createdAt: new Date().toISOString()
-    }];
+    }, datos)];
 
     try {
         await persistCustomCategories(next);
@@ -204,9 +373,9 @@ async function addCustomCategory() {
         toast.showError('No se pudo guardar la categoría.');
         return;
     }
-    // Solo se limpia el campo si el guardado tuvo éxito.
-    nameInput.value = '';
+    // Solo se limpian los campos si el guardado tuvo éxito.
     customCategories = next;
+    resetCustomCategoryForm();
     renderManageCategoriesModal();
     refreshAfterCategoryChange();
     toast.showSuccess(`Categoría "${nombre}" agregada.`);
@@ -224,6 +393,10 @@ async function deleteCustomCategory(nombre) {
         return;
     }
     customCategories = next;
+    // Si se borró la categoría que se estaba editando, el formulario vuelve al modo alta.
+    if (editingCustomCategoryName !== null && editingCustomCategoryName.toLowerCase() === nombre.toLowerCase()) {
+        resetCustomCategoryForm();
+    }
     renderManageCategoriesModal();
     refreshAfterCategoryChange();
     toast.showSuccess(`Categoría "${nombre}" eliminada.`);
@@ -241,24 +414,61 @@ function setupManageCategoriesModal() {
 
     modalEl.addEventListener('shown.bs.modal', renderManageCategoriesModal);
 
+    populateCustomCategorySelects();
+    updateCustomCategoryFormVisibility();
+
+    // Al cerrar el modal se descarta una edición sin guardar.
+    function handleCategoriesModalHidden() {
+        if (editingCustomCategoryName !== null) {
+            resetCustomCategoryForm();
+        }
+    }
+
+    modalEl.addEventListener('hidden.bs.modal', handleCategoriesModalHidden);
+
     function handleBtnAddCustomCatClick() {
         addCustomCategory();
     }
 
     document.getElementById('btnAddCustomCat').addEventListener('click', handleBtnAddCustomCatClick);
 
-    // Enter en el input también agrega
+    // Enter en el input también agrega (o guarda la edición en curso)
     function handleNewCatNameKeydown(e) {
         if (e.key === 'Enter') {
             e.preventDefault();
-            addCustomCategory();
+            submitCustomCategoryForm();
         }
     }
 
     document.getElementById('newCatName').addEventListener('keydown', handleNewCatNameKeydown);
 
-    // Delegación de eventos para los botones eliminar
+    document.getElementById('newCatTipo').addEventListener('change', updateCustomCategoryFormVisibility);
+
+    // Un fondo anual se planifica como ahorro: se propone ese grupo al marcarlo.
+    function handleNewCatEsFondoChange(e) {
+        if (e.target.checked) {
+            document.getElementById('newCatGrupo').value = 'ahorro';
+        }
+        updateCustomCategoryFormVisibility();
+    }
+
+    document.getElementById('newCatEsFondo').addEventListener('change', handleNewCatEsFondoChange);
+    document.getElementById('newCatMontoAnual').addEventListener('input', updateFondoCuotaPreview);
+
+    function handleBtnSaveCustomCatEditClick() {
+        saveCustomCategoryEdit();
+    }
+
+    document.getElementById('btnSaveCustomCatEdit').addEventListener('click', handleBtnSaveCustomCatEditClick);
+    document.getElementById('btnCancelCustomCatEdit').addEventListener('click', resetCustomCategoryForm);
+
+    // Delegación de eventos para los botones editar y eliminar
     function handleCustomCategoryListClick(e) {
+        const editBtn = e.target.closest('[data-edit-category]');
+        if (editBtn) {
+            startCustomCategoryEdit(editBtn.getAttribute('data-edit-category'));
+            return;
+        }
         const btn = e.target.closest('[data-delete-category]');
         if (btn) {
             deleteCustomCategory(btn.getAttribute('data-delete-category'));

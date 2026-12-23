@@ -1656,3 +1656,145 @@ describe('getCategoryTipo()', () => {
         expect(finance.getCategoryTipo('Comida')).toBe('expense');
     });
 });
+
+describe('getCategoryTipo() - entradas nulas', () => {
+    it('tolera entradas null o undefined en customCategories', () => {
+        const customs = [null, undefined, { nombre: 'Mesada', tipo: 'income' }];
+        expect(finance.getCategoryTipo('Mesada', customs)).toBe('income');
+        expect(finance.getCategoryTipo('Gimnasio', customs)).toBe('expense');
+        expect(finance.getCategoryTipo('Sueldo', customs)).toBe('income');
+    });
+});
+
+// -------------------------------------------------------------------
+// Categorías personalizadas: validación, campos opcionales y fondos (S6, S7)
+// -------------------------------------------------------------------
+describe('validateCustomCategory()', () => {
+    const existentes = ['Comida', 'Sueldo', 'Gimnasio'];
+
+    it('categoría válida mínima (sin campos opcionales) no tiene errores', () => {
+        expect(finance.validateCustomCategory({ nombre: 'Mascota', tipo: 'expense' }, existentes)).toEqual([]);
+        expect(finance.validateCustomCategory({ nombre: 'Mesada', tipo: 'income' }, existentes)).toEqual([]);
+    });
+
+    it('categoría de gasto con emoji, grupo y fondo válidos no tiene errores', () => {
+        const input = { nombre: 'Cumpleaños familia', tipo: 'expense', emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } };
+        expect(finance.validateCustomCategory(input, existentes)).toEqual([]);
+    });
+
+    it('nombre vacío o solo espacios', () => {
+        expect(finance.validateCustomCategory({ nombre: '   ', tipo: 'expense' }, existentes))
+            .toEqual(['Escribí el nombre de la categoría.']);
+        expect(finance.validateCustomCategory({ tipo: 'expense' }, existentes))
+            .toEqual(['Escribí el nombre de la categoría.']);
+    });
+
+    it('nombre duplicado sin distinguir mayúsculas ni espacios', () => {
+        expect(finance.validateCustomCategory({ nombre: ' comida ', tipo: 'expense' }, existentes))
+            .toEqual(['La categoría "comida" ya existe.']);
+    });
+
+    it('sin lista de existentes no hay duplicados', () => {
+        expect(finance.validateCustomCategory({ nombre: 'Comida', tipo: 'expense' })).toEqual([]);
+    });
+
+    it('tipo inválido', () => {
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'savings' }, existentes))
+            .toEqual(['Seleccioná un tipo válido (gasto o ingreso).']);
+        expect(finance.validateCustomCategory({ nombre: 'X' }, existentes))
+            .toEqual(['Seleccioná un tipo válido (gasto o ingreso).']);
+    });
+
+    it('grupo fuera de GRUPOS (vacío o ausente es válido)', () => {
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', grupo: 'raro' }, existentes))
+            .toEqual(['El grupo tiene que ser fijo, variable o ahorro.']);
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', grupo: '' }, existentes)).toEqual([]);
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', grupo: 'fijo' }, existentes)).toEqual([]);
+    });
+
+    it('fondo con monto anual <= 0 o no numérico', () => {
+        const error = ['El monto anual del fondo tiene que ser mayor a 0.'];
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', fondo: { montoAnual: 0, mesPago: 5 } }, existentes)).toEqual(error);
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', fondo: { montoAnual: -10, mesPago: 5 } }, existentes)).toEqual(error);
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', fondo: { montoAnual: NaN, mesPago: 5 } }, existentes)).toEqual(error);
+    });
+
+    it('fondo con mes de pago que no es entero entre 1 y 12', () => {
+        const error = ['El mes de pago tiene que ser un mes entre 1 y 12.'];
+        [0, 13, 2.5, NaN, undefined].forEach(mesPago => {
+            expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', fondo: { montoAnual: 100, mesPago } }, existentes)).toEqual(error);
+        });
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'expense', fondo: { montoAnual: 100, mesPago: 1 } }, existentes)).toEqual([]);
+    });
+
+    it('fondo solo se permite en categorías de gasto', () => {
+        expect(finance.validateCustomCategory({ nombre: 'X', tipo: 'income', fondo: { montoAnual: 100, mesPago: 3 } }, existentes))
+            .toEqual(['El fondo anual solo se permite en categorías de gasto.']);
+    });
+
+    it('acumula varios errores', () => {
+        const errores = finance.validateCustomCategory({ nombre: '', tipo: 'otro', grupo: 'x', fondo: { montoAnual: 0, mesPago: 0 } }, existentes);
+        expect(errores).toEqual([
+            'Escribí el nombre de la categoría.',
+            'Seleccioná un tipo válido (gasto o ingreso).',
+            'El grupo tiene que ser fijo, variable o ahorro.',
+            'El fondo anual solo se permite en categorías de gasto.',
+            'El monto anual del fondo tiene que ser mayor a 0.',
+            'El mes de pago tiene que ser un mes entre 1 y 12.'
+        ]);
+    });
+
+    it('no muta los argumentos', () => {
+        const input = { nombre: 'X', tipo: 'expense', fondo: { montoAnual: 100, mesPago: 3 } };
+        const nombres = ['Comida'];
+        const copiaInput = JSON.parse(JSON.stringify(input));
+        finance.validateCustomCategory(input, nombres);
+        expect(input).toEqual(copiaInput);
+        expect(nombres).toEqual(['Comida']);
+    });
+});
+
+describe('withCustomCategoryExtras()', () => {
+    const base = { nombre: 'Cumpleaños familia', tipo: 'expense', createdAt: '2026-01-01T00:00:00.000Z' };
+
+    it('agrega solo los campos opcionales informados', () => {
+        expect(finance.withCustomCategoryExtras(base, { emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } }))
+            .toEqual({ ...base, emoji: '🎂', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } });
+        expect(finance.withCustomCategoryExtras(base, { emoji: '', grupo: '', fondo: null })).toEqual(base);
+    });
+
+    it('al editar reemplaza o quita los campos opcionales y conserva los demás', () => {
+        const actual = { ...base, emoji: '🎈', grupo: 'variable', fondo: { montoAnual: 600, mesPago: 10 } };
+        const r = finance.withCustomCategoryExtras(actual, { emoji: '', grupo: 'fijo', fondo: null });
+        expect(r).toEqual({ ...base, grupo: 'fijo' });
+        expect('emoji' in r).toBe(false);
+        expect('fondo' in r).toBe(false);
+    });
+
+    it('no muta la categoría original', () => {
+        const actual = { ...base, emoji: '🎈' };
+        finance.withCustomCategoryExtras(actual, { emoji: '🎂' });
+        expect(actual).toEqual({ ...base, emoji: '🎈' });
+    });
+});
+
+describe('calculateFundQuota() y NOMBRES_MESES', () => {
+    it('cuota mensual = monto anual / 12 con 2 decimales', () => {
+        expect(finance.calculateFundQuota(1200)).toBe(100);
+        expect(finance.calculateFundQuota(1000)).toBe(83.33);
+        expect(finance.calculateFundQuota('600')).toBe(50);
+    });
+
+    it('monto inválido o no positivo da 0', () => {
+        expect(finance.calculateFundQuota(0)).toBe(0);
+        expect(finance.calculateFundQuota(-12)).toBe(0);
+        expect(finance.calculateFundQuota(NaN)).toBe(0);
+        expect(finance.calculateFundQuota(undefined)).toBe(0);
+    });
+
+    it('NOMBRES_MESES tiene los 12 meses en orden (índice 0 = Enero)', () => {
+        expect(finance.NOMBRES_MESES).toHaveLength(12);
+        expect(finance.NOMBRES_MESES[0]).toBe('Enero');
+        expect(finance.NOMBRES_MESES[11]).toBe('Diciembre');
+    });
+});

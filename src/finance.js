@@ -70,6 +70,18 @@ const CATEGORY_META = {
 // Emoji de respaldo según el tipo de movimiento.
 const TIPO_EMOJI = { expense: '💸', income: '💰', savings: '🏦' };
 
+// Nombres de los meses (índice 0 = Enero); el mes de pago de un fondo va de 1 a 12.
+const NOMBRES_MESES = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+
+// Tipos permitidos para una categoría personalizada.
+const CUSTOM_CATEGORY_TIPOS = ['expense', 'income'];
+
+// Campos opcionales de una categoría personalizada (emoji, grupo y fondo anual).
+const CUSTOM_CATEGORY_EXTRAS = ['emoji', 'grupo', 'fondo'];
+
 // --- Catálogo de monedas -------------------------------------------
 
 const CURRENCIES = {
@@ -543,6 +555,59 @@ function getPlanGroup(categoria, customCategories) {
     return getCategoryGrupo(categoria, 'expense', customCategories);
 }
 
+// Cuota mensual de un fondo anual: montoAnual / 12 con 2 decimales (0 si el monto no es válido).
+function calculateFundQuota(montoAnual) {
+    const monto = Number(montoAnual);
+    return isFinite(monto) && monto > 0 ? roundMoney(monto / 12) : 0;
+}
+
+// Valida una categoría personalizada antes de guardarla. `existingNames` son los
+// nombres con los que no puede coincidir (sin distinguir mayúsculas).
+// Devuelve la lista de errores en español (vacía si es válida).
+function validateCustomCategory({ nombre, tipo, grupo, fondo } = {}, existingNames = []) {
+    const errors = [];
+    const nombreLimpio = String(nombre ?? '').trim();
+    if (!nombreLimpio) {
+        errors.push('Escribí el nombre de la categoría.');
+    } else if ((existingNames || []).some(existente => String(existente).trim().toLowerCase() === nombreLimpio.toLowerCase())) {
+        errors.push(`La categoría "${nombreLimpio}" ya existe.`);
+    }
+    if (!CUSTOM_CATEGORY_TIPOS.includes(tipo)) {
+        errors.push('Seleccioná un tipo válido (gasto o ingreso).');
+    }
+    if (grupo !== undefined && grupo !== '' && !GRUPOS.includes(grupo)) {
+        errors.push('El grupo tiene que ser fijo, variable o ahorro.');
+    }
+    if (fondo) {
+        if (tipo !== 'expense') {
+            errors.push('El fondo anual solo se permite en categorías de gasto.');
+        }
+        const montoAnual = Number(fondo.montoAnual);
+        if (!isFinite(montoAnual) || montoAnual <= 0) {
+            errors.push('El monto anual del fondo tiene que ser mayor a 0.');
+        }
+        const mesPago = Number(fondo.mesPago);
+        if (!Number.isInteger(mesPago) || mesPago < 1 || mesPago > 12) {
+            errors.push('El mes de pago tiene que ser un mes entre 1 y 12.');
+        }
+    }
+    return errors;
+}
+
+// Copia de la categoría con los campos opcionales indicados: los vacíos se quitan
+// (no se guardan vacíos) y el resto de los campos se conserva tal cual.
+function withCustomCategoryExtras(category, { emoji, grupo, fondo } = {}) {
+    const sinExtras = Object.fromEntries(
+        Object.entries(category).filter(([key]) => !CUSTOM_CATEGORY_EXTRAS.includes(key))
+    );
+    return {
+        ...sinExtras,
+        ...(emoji ? { emoji } : {}),
+        ...(grupo ? { grupo } : {}),
+        ...(fondo ? { fondo } : {})
+    };
+}
+
 // Estado de un fondo anual: lo ahorrado (savings) menos lo pagado (expense) de su categoría,
 // cuánto falta y la cuota sugerida hasta el mes de pago.
 function calculateFundStatus(fund, entries, todayDate = new Date()) {
@@ -565,7 +630,7 @@ function calculateFundStatus(fund, entries, todayDate = new Date()) {
         emoji: fund.emoji,
         montoAnual,
         mesPago,
-        cuotaMensual: roundMoney(montoAnual / 12),
+        cuotaMensual: calculateFundQuota(montoAnual),
         ahorrado,
         pagado,
         saldo,
@@ -580,15 +645,15 @@ function calculateFundStatus(fund, entries, todayDate = new Date()) {
 function calculatePlannedTotals(customCategories, budgets) {
     // Si una categoría es un fondo anual, su cuota mensual reemplaza al budget
     // (evita contar dos veces el mismo ahorro).
-    const nombresFondos = new Set(listFunds(customCategories).map(fund => fund.nombre));
+    const fondos = listFunds(customCategories);
+    const nombresFondos = new Set(fondos.map(fund => fund.nombre));
     const desdeBudgets = Object.keys(budgets || {}).reduce((acc, categoria) => {
         if (nombresFondos.has(categoria)) return acc;
         const monto = Number(budgets[categoria]);
         const grupo = getPlanGroup(categoria, customCategories);
         return isFinite(monto) ? { ...acc, [grupo]: acc[grupo] + monto } : acc;
     }, { fijo: 0, variable: 0, ahorro: 0 });
-    const cuotasFondos = listFunds(customCategories)
-        .reduce((acc, fund) => acc + roundMoney(fund.montoAnual / 12), 0);
+    const cuotasFondos = fondos.reduce((acc, fund) => acc + calculateFundQuota(fund.montoAnual), 0);
     return { ...desdeBudgets, ahorro: desdeBudgets.ahorro + cuotasFondos };
 }
 
@@ -601,7 +666,7 @@ function toSortedCategoryList(totals) {
 
 // Tipo de una categoría para elegir su emoji: personalizada -> ingreso por defecto -> gasto.
 function getCategoryTipo(nombre, customCategories = []) {
-    const custom = (customCategories || []).find(c => c.nombre === nombre);
+    const custom = findCustomCategory(nombre, customCategories);
     if (custom) return custom.tipo;
     return INCOME_CATEGORIES.includes(nombre) ? 'income' : 'expense';
 }
@@ -785,7 +850,11 @@ if (typeof module !== 'undefined' && module.exports) {
         listFunds,
         calculateFundStatus,
         calculateFamilyMonth,
-        calculateAnnualPlan
+        calculateAnnualPlan,
+        NOMBRES_MESES,
+        calculateFundQuota,
+        validateCustomCategory,
+        withCustomCategoryExtras
     };
 }
 
@@ -837,4 +906,8 @@ if (typeof window !== 'undefined') {
     window.calculateFundStatus = calculateFundStatus;
     window.calculateFamilyMonth = calculateFamilyMonth;
     window.calculateAnnualPlan = calculateAnnualPlan;
+    window.NOMBRES_MESES = NOMBRES_MESES;
+    window.calculateFundQuota = calculateFundQuota;
+    window.validateCustomCategory = validateCustomCategory;
+    window.withCustomCategoryExtras = withCustomCategoryExtras;
 }

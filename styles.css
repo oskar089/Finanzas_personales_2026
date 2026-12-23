@@ -122,3 +122,63 @@ html[data-bs-theme="dark"] {
 .overlay-fatal {
     z-index: 2080;
 }
+
+/* Categorías personalizadas: badges pastel por grupo y detalle del fondo anual */
+:root {
+    --grupo-fijo-bg: #e0e7ff;
+    --grupo-fijo-color: #3730a3;
+    --grupo-variable-bg: #ffedd5;
+    --grupo-variable-color: #9a3412;
+    --grupo-ahorro-bg: #d1fae5;
+    --grupo-ahorro-color: #065f46;
+    --fondo-detalle-bg: #fdf2f8;
+    --fondo-detalle-color: #9d174d;
+}
+
+html[data-bs-theme="dark"] {
+    --grupo-fijo-bg: rgba(165, 180, 252, 0.2);
+    --grupo-fijo-color: #c7d2fe;
+    --grupo-variable-bg: rgba(253, 186, 116, 0.2);
+    --grupo-variable-color: #fed7aa;
+    --grupo-ahorro-bg: rgba(110, 231, 183, 0.2);
+    --grupo-ahorro-color: #a7f3d0;
+    --fondo-detalle-bg: rgba(249, 168, 212, 0.18);
+    --fondo-detalle-color: #fbcfe8;
+}
+
+.custom-cat-item {
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.5rem;
+    background-color: var(--bs-tertiary-bg);
+}
+
+.grupo-badge {
+    font-weight: 600;
+}
+
+.grupo-badge.grupo-fijo {
+    background-color: var(--grupo-fijo-bg);
+    color: var(--grupo-fijo-color);
+}
+
+.grupo-badge.grupo-variable {
+    background-color: var(--grupo-variable-bg);
+    color: var(--grupo-variable-color);
+}
+
+.grupo-badge.grupo-ahorro {
+    background-color: var(--grupo-ahorro-bg);
+    color: var(--grupo-ahorro-color);
+}
+
+.fondo-detalle {
+    padding: 0.15rem 0.5rem;
+    border-radius: 0.375rem;
+    background-color: var(--fondo-detalle-bg);
+    color: var(--fondo-detalle-color);
+}
+
+.fondo-cuota {
+    color: var(--grupo-ahorro-color);
+    font-weight: 600;
+}
