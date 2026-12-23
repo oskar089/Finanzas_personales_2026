@@ -23,7 +23,7 @@ A Progressive Web App to track personal finances (expenses, income and savings) 
 - **Export to Excel (.xlsx)** with formatted columns and totals.
 - **Import from Excel (.xlsx/.xls)** with validation.
 - **Encrypted at rest**: all data (entries, budgets, recurring, categories and the AI API key) is encrypted with AES-GCM-256 using a passphrase. Stored in the browser (IndexedDB with localStorage mirror). The data stays in your browser; remote AI providers and online services receive only the information needed when you decide to use those features (see the in-app privacy notice).
-- **Important**: If you clear browser data, uninstall the app, or lose your passphrase, the data is unrecoverable. Export to Excel regularly as backup.
+- **Important**: If you clear browser data, uninstall the app, or lose your passphrase, the data is unrecoverable (the unlock screen offers "Olvidé mi contraseña", which wipes everything after typing BORRAR so you can start over). Export to Excel regularly as backup.
 - **Multi-currency support**: 8 currencies (EUR, USD, GBP, ARS, MXN, BRL, JPY, CHF) with EUR as the fixed base. Amounts are always stored in EUR and converted only for display, with manual or live (Frankfurter) exchange rates.
 - **PWA install prompt**: install button shown via the `beforeinstallprompt` event (`manifest.json` with `display: standalone` and a Service Worker that precaches assets).
 - Service Worker for offline support (network-first for local assets, cache-first for CDN).
@@ -59,7 +59,7 @@ Double-click `start.bat`. It will:
 
 ```bash
 npm install
-npx serve .
+node server.js
 ```
 
 Then open `http://localhost:3000` in your browser.
@@ -103,7 +103,7 @@ npx playwright test   # E2E smoke (Chromium): setup de passphrase, alta de gasto
 - **Currency**: EUR base with `es-ES` formatting. Multi-currency is supported by converting EUR to any of the 8 display currencies (amounts are stored in EUR, converted only for display). See `CURRENCIES` in `src/finance.js`.
 - **Centralized categories** in `src/finance.js` (`EXPENSE_CATEGORIES` and `INCOME_CATEGORIES`). Custom categories can be added via the UI.
 - **Versioned storage key** (`finanzas:gastos:v1`). If the structure changes in the future, it can be migrated by reading `v1` and writing `v2` without breaking old data.
-- **Excel with BOM** so Excel recognizes accents and n without asking for encoding, and with neutralized fields against formula injection.
+- **Excel export** with text fields neutralized against formula injection.
 - **CDN with SRI** (`integrity` + `crossorigin`) so the browser verifies Bootstrap and Chart.js were not altered; SheetJS is vendored locally instead.
 - **Golden angle color palette** (137.5 degrees) for unlimited distinct chart colors without repetition.
 - **Service Worker**: network-first for local assets (always fresh), cache-first for CDN (fast + offline).

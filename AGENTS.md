@@ -23,5 +23,5 @@
 ## Testing
 - Tests con Vitest + jsdom en `src/**/*.test.js`.
 - Las funciones puras de `src/finance.js` son la superficie de prueba.
-- No se testea UI ni DOM — solo lógica de negocio.
+- No se testea UI ni DOM — solo lógica de negocio. Excepción: los módulos de orquestación con dependencias inyectadas (`src/cloud-sync.js`) se prueban con jsdom.
 - Test runner: `npx vitest run`.

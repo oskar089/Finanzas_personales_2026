@@ -48,10 +48,16 @@ describe('secure backup UI orchestration', () => {
             <input id="importPassphrase" type="password">
             <div id="importError"></div>
             <button id="btnConfirmImport">Import</button>
+            <div id="backupImportLock" class="d-none">
+                <h2 id="backupImportLockTitle"></h2>
+                <p id="backupImportLockDetail"></p>
+                <button id="backupImportReload" class="d-none">Recargar y desbloquear</button>
+            </div>
         `;
         storage = {
             exportAll: vi.fn().mockResolvedValue(VALID_BUNDLE),
             importAll: vi.fn().mockResolvedValue({ ok: true, errors: [] }),
+            verifyBackupPassphrase: vi.fn().mockResolvedValue(true),
         };
         toast = { showError: vi.fn(), showSuccess: vi.fn() };
         reload = vi.fn();
@@ -78,7 +84,7 @@ describe('secure backup UI orchestration', () => {
 
         await expect(cloudSync.downloadPackage()).resolves.toEqual({ ok: false });
 
-        expect(toast.showError).toHaveBeenCalledWith('Could not create the backup file.');
+        expect(toast.showError).toHaveBeenCalledWith('No se pudo crear el archivo de backup.');
     });
 
     it.each([
@@ -88,7 +94,7 @@ describe('secure backup UI orchestration', () => {
         const result = await cloudSync.handlePickedFile(createFile({ name, type }));
 
         expect(result).toEqual({ ok: false });
-        expect(toast.showError).toHaveBeenCalledWith('Choose a valid .fpkg backup file.');
+        expect(toast.showError).toHaveBeenCalledWith('Elegí un archivo de backup .fpkg válido.');
         expect(storage.importAll).not.toHaveBeenCalled();
     });
 
@@ -96,7 +102,7 @@ describe('secure backup UI orchestration', () => {
         const result = await cloudSync.handlePickedFile(createFile({ text: 'not valid JSON' }));
 
         expect(result).toEqual({ ok: false });
-        expect(toast.showError).toHaveBeenCalledWith('The backup file is not valid JSON.');
+        expect(toast.showError).toHaveBeenCalledWith('El archivo de backup no es un JSON válido.');
         expect(modal.show).not.toHaveBeenCalled();
     });
 
@@ -104,7 +110,7 @@ describe('secure backup UI orchestration', () => {
         const result = await cloudSync.handlePickedFile(createFile({ text: new Error('read failed') }));
 
         expect(result).toEqual({ ok: false });
-        expect(toast.showError).toHaveBeenCalledWith('Could not read the backup file.');
+        expect(toast.showError).toHaveBeenCalledWith('No se pudo leer el archivo de backup.');
         expect(modal.show).not.toHaveBeenCalled();
     });
 
@@ -123,13 +129,30 @@ describe('secure backup UI orchestration', () => {
         expect(reload).toHaveBeenCalledOnce();
     });
 
+    it('keeps the app usable and the modal open when the backup passphrase is wrong', async () => {
+        await cloudSync.handlePickedFile(createFile());
+        document.getElementById('importPassphrase').value = 'wrong passphrase';
+        storage.verifyBackupPassphrase.mockResolvedValue(false);
+
+        const result = await document.getElementById('btnConfirmImport').onclick();
+
+        expect(result).toEqual({ ok: false });
+        expect(storage.verifyBackupPassphrase).toHaveBeenCalledWith(VALID_BUNDLE, 'wrong passphrase');
+        expect(storage.importAll).not.toHaveBeenCalled();
+        expect(modal.hide).not.toHaveBeenCalled();
+        expect(document.getElementById('backupImportLock').classList.contains('d-none')).toBe(true);
+        expect(document.getElementById('importError').textContent).toBe('Contraseña incorrecta o backup dañado. Probá de nuevo.');
+        expect(document.getElementById('importPassphrase').value).toBe('');
+        expect(reload).not.toHaveBeenCalled();
+    });
+
     it('does not start the import without a passphrase', async () => {
         await cloudSync.handlePickedFile(createFile());
 
         await document.getElementById('btnConfirmImport').onclick();
 
         expect(storage.importAll).not.toHaveBeenCalled();
-        expect(document.getElementById('importError').textContent).toBe('Enter the backup passphrase.');
+        expect(document.getElementById('importError').textContent).toBe('Ingresá la contraseña del backup.');
     });
 
     it('blocks interactions before an in-progress import can alter crypto state', async () => {
@@ -139,10 +162,12 @@ describe('secure backup UI orchestration', () => {
         document.getElementById('importPassphrase').value = 'backup passphrase';
 
         const importPromise = document.getElementById('btnConfirmImport').onclick();
+        // La verificación de contraseña es asíncrona: esperar a que se bloquee la UI.
+        await vi.waitFor(() => expect(document.getElementById('writeControl').disabled).toBe(true));
 
         expect(document.getElementById('writeControl').disabled).toBe(true);
         expect(document.getElementById('backupImportLock')).not.toBeNull();
-        expect(document.getElementById('backupImportLock').textContent).toContain('Restoring backup');
+        expect(document.getElementById('backupImportLock').textContent).toContain('Restaurando backup');
         pending.resolve({ ok: false, errors: ['Backup authentication failed.'] });
         await importPromise;
     });
@@ -155,9 +180,9 @@ describe('secure backup UI orchestration', () => {
         await document.getElementById('btnConfirmImport').onclick();
 
         expect(document.getElementById('writeControl').disabled).toBe(true);
-        expect(document.getElementById('backupImportLock').textContent).toContain('Reload and unlock');
+        expect(document.getElementById('backupImportLock').textContent).toContain('Recargar y desbloquear');
         expect(reload).not.toHaveBeenCalled();
-        expect(toast.showError).toHaveBeenCalledWith('Backup import failed. Reload and unlock before continuing.');
+        expect(toast.showError).toHaveBeenCalledWith('Falló la importación del backup. Recargá y desbloqueá antes de continuar.');
     });
 
     it('keeps the application locked when importAll throws', async () => {
@@ -168,7 +193,7 @@ describe('secure backup UI orchestration', () => {
         await document.getElementById('btnConfirmImport').onclick();
 
         expect(document.getElementById('writeControl').disabled).toBe(true);
-        expect(document.getElementById('backupImportLock').textContent).toContain('Reload and unlock');
+        expect(document.getElementById('backupImportLock').textContent).toContain('Recargar y desbloquear');
         expect(reload).not.toHaveBeenCalled();
     });
 
@@ -179,7 +204,7 @@ describe('secure backup UI orchestration', () => {
         await document.getElementById('btnConfirmImport').onclick();
 
         expect(document.getElementById('writeControl').disabled).toBe(true);
-        expect(document.getElementById('backupImportLock').textContent).toContain('Reloading');
+        expect(document.getElementById('backupImportLock').textContent).toContain('Recargando');
         expect(modal.hide).toHaveBeenCalledOnce();
         expect(reload).toHaveBeenCalledOnce();
     });

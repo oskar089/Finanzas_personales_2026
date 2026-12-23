@@ -2,7 +2,8 @@
 // FINANZAS PERSONALES 2026 - Capa de persistencia
 // =====================================================================
 // Wrapper sobre IndexedDB con fallback a localStorage.
-// API: load(), save(entries), clear()
+// API: load/save/clear de movimientos, presupuestos, recurrentes, categorías, ajustes,
+// clave de cifrado (initKey, changePassphrase, wipeAll) y backups (exportAll, importAll).
 // =====================================================================
 
 const DB_NAME = 'finanzas_personales_2026';
@@ -23,17 +24,18 @@ const LS_CUSTOM_CATEGORIES_KEY = 'finanzas:custom-categories:v1';
 const LS_AI_SETTINGS_KEY = 'finanzas:ai-settings:v1';
 const LS_SETTINGS_KEY = 'finanzas:settings:v1';
 const LS_MIGRATED_KEY = 'finanzas:migrated';
+const LS_RECOVERY_WARNED_KEY = 'finanzas:recovery-warned';
 const FALLBACK_AUTHORITY_FIELD = '__fallbackAuthority';
 const FALLBACK_AUTHORITY_VERSION = 1;
 const FALLBACK_DELETION_FIELD = '__fallbackDeletion';
 
-// crypto.js carga ANTES que storage.js en index.html (contracto de orden).
+// crypto.js carga ANTES que storage.js en index.html (contrato de orden).
 // En tests (Node) resolvemos ambos módulos vía require.
 const fpCrypto = (typeof window !== 'undefined' && window.fpCrypto)
     ? window.fpCrypto
     : (typeof require === 'function' ? require('./crypto.js') : null);
 
-// --- Envelope helpers -----------------------------------------------------
+// --- Helpers de envelope -----------------------------------------------------
 
 function isEnvelope(v) {
     return !!v && typeof v === 'object' && v.v === 1 && typeof v.alg === 'string'
@@ -52,8 +54,8 @@ class EncryptedStorageReadError extends Error {
 // leer IDB (no solo cuando el cifrado falla). El boot lo interpreta como
 // bloqueante para nunca arrancar vacío y sobreescribir datos buenos.
 class StorageReadError extends Error {
-    constructor(message) {
-        super(message);
+    constructor(message, options) {
+        super(message, options);
         this.name = 'StorageReadError';
     }
 }
@@ -63,9 +65,7 @@ function wrapStorageReadError(err) {
     if (err.name === 'EncryptedStorageReadError'
         || err.name === 'StorageReadError'
         || err.name === 'MigrationVerifyError') return err;
-    const wrapped = new StorageReadError('No se pudieron leer los datos guardados.');
-    wrapped.cause = err;
-    return wrapped;
+    return new StorageReadError('No se pudieron leer los datos guardados.', { cause: err });
 }
 
 async function decryptEncryptedPayload(store, envelope) {
@@ -127,13 +127,6 @@ async function encryptAndRecord(store, payload) {
     return envelopeRecord(store, env);
 }
 
-function idbRequest(req) {
-    return new Promise((resolve, reject) => {
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-}
-
 // --- Detección de soporte -------------------------------------------
 
 function isIDBAvailable() {
@@ -150,7 +143,7 @@ function openDB() {
     return new Promise((resolve, reject) => {
         const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-        request.onupgradeneeded = (event) => {
+        function handleUpgradeNeeded(event) {
             const db = event.target.result;
             if (!db.objectStoreNames.contains(STORE_NAME)) {
                 db.createObjectStore(STORE_NAME, { keyPath: 'id' });
@@ -173,7 +166,8 @@ function openDB() {
             if (!db.objectStoreNames.contains(CRYPTO_META_STORE)) {
                 db.createObjectStore(CRYPTO_META_STORE, { keyPath: 'id' });
             }
-        };
+        }
+        request.onupgradeneeded = handleUpgradeNeeded;
 
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -224,20 +218,20 @@ function idbReplaceAllRaw(db, storeName, record) {
         const tx = db.transaction(storeName, 'readwrite');
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new DOMException('IndexedDB replacement aborted', 'AbortError'));
+        tx.onabort = () => reject(tx.error || new DOMException('Se abortó el reemplazo en IndexedDB', 'AbortError'));
 
         try {
             const store = tx.objectStore(storeName);
             store.clear();
             if (record) store.put(record);
         } catch (err) {
-            try { tx.abort(); } catch { /* Transaction already aborted. */ }
+            try { tx.abort(); } catch { /* La transacción ya estaba abortada. */ }
             reject(err);
         }
     });
 }
 
-// --- Budget helpers ----------------------------------------------------
+// --- Helpers de presupuestos ----------------------------------------------------
 
 function idbGetAllBudgets(db) {
     return new Promise((resolve, reject) => {
@@ -262,7 +256,7 @@ function idbGetAllBudgets(db) {
     });
 }
 
-// --- Recurring helpers -------------------------------------------------
+// --- Helpers de recurrentes -------------------------------------------------
 
 function idbGetAllRecurring(db) {
     return new Promise((resolve, reject) => {
@@ -287,7 +281,7 @@ function idbGetAllRecurring(db) {
     });
 }
 
-// --- Custom categories helpers -----------------------------------------
+// --- Helpers de categorías personalizadas -----------------------------------------
 
 function idbGetAllCustomCategories(db) {
     return new Promise((resolve, reject) => {
@@ -312,7 +306,7 @@ function idbGetAllCustomCategories(db) {
     });
 }
 
-// --- AI Settings helpers -----------------------------------------------
+// --- Helpers de ajustes de IA -----------------------------------------------
 
 async function idbGetAiSettings(db) {
     const rec = await idbGetRaw(db, AI_SETTINGS_STORE, 'active');
@@ -331,7 +325,7 @@ async function idbPutAiSettings(db, settings) {
     await idbPutRaw(db, AI_SETTINGS_STORE, envelopeRecord(AI_SETTINGS_STORE, env));
 }
 
-// --- Currency settings helpers -----------------------------------------
+// --- Helpers de ajustes de moneda -----------------------------------------
 
 async function idbGetSettings(db) {
     const rec = await idbGetRaw(db, SETTINGS_STORE, 'active');
@@ -533,8 +527,8 @@ async function reconcileFallbackAuthority(db, store, lsKey, loadFallback, writeI
         await writeIdb(payload);
     }
 
-    // The marker is removed only after the IDB transaction has completed. If this
-    // localStorage operation fails, retrying the same authoritative envelope is safe.
+    // El marcador se elimina solo después de completarse la transacción IDB. Si esta
+    // operación de localStorage falla, reintentar el mismo envelope autoritativo es seguro.
     if (clearMirror) {
         localStorage.removeItem(lsKey);
     } else {
@@ -646,7 +640,7 @@ async function migrateLsKey(lsKey, aad) {
     const origStr = JSON.stringify(parsed);
     const decStr = JSON.stringify(decrypted);
     if (origStr !== decStr) {
-        throw new MigrationVerifyError(`migrateLsKey verify failed for ${lsKey}`);
+        throw new MigrationVerifyError(`Falló la verificación de migrateLsKey para ${lsKey}`);
     }
 }
 
@@ -655,8 +649,8 @@ async function migrateEncryption(db) {
     for (const plan of MIGRATION_PLAN) {
         const { store, lsKey, aad, mode } = plan;
 
-        // A fallback marker means LS has a newer committed write. Its owner load
-        // reconciles it before any migration can inspect or purge this store.
+        // Un marcador de fallback indica que LS tiene una escritura más nueva. Su load
+        // propietario la reconcilia antes de que una migración inspeccione o purgue este store.
         if (fallbackAuthorityRecord(lsKey)) continue;
 
         // Leer estado raw actual (sin descifrar)
@@ -678,17 +672,17 @@ async function migrateEncryption(db) {
         const env = await fpCrypto.encryptPayload(aad, payload);
         const rec = envelopeRecord(store, env);
 
-        // Write ciphertext + verify antes de purgar (verify-before-purge)
+        // Escribir el cifrado y verificar antes de purgar (verificar-antes-de-purgar)
         await rawPut(db, store, rec);
 
-        // Verify: read-back y comparar JSON serializado
+        // Verificar: read-back y comparar JSON serializado
         const back = await rawGetAll(db, store);
         const backEnv = back.find(r => isEnvelope(r));
         if (!backEnv || JSON.stringify(backEnv) !== JSON.stringify(rec)) {
-            throw new MigrationVerifyError(`Migration verify failed for store ${store}`);
+            throw new MigrationVerifyError(`Falló la verificación de la migración del store ${store}`);
         }
 
-        // Atomically replace legacy rows with the verified envelope.
+        // Reemplazar atómicamente las filas legacy por el envelope verificado.
         await rawPut(db, store, rec, { replace: true });
 
         // Modo dual: migrar espejo LS (read-back verify incluido en migrateLsKey)
@@ -714,7 +708,7 @@ async function migrateLsKeysWhenIdbDown() {
         } catch {
             continue;
         }
-if (isFallbackDeletion(parsed)) continue;
+        if (isFallbackDeletion(parsed)) continue;
         if (isEnvelope(parsed)) continue; // ya migrado
 
         // Corrupción estructural: la clave EXISTE con JSON válido pero schema
@@ -728,21 +722,21 @@ if (isFallbackDeletion(parsed)) continue;
         const rec = envelopeRecord(aad, env);
         localStorage.setItem(lsKey, JSON.stringify(rec));
 
-        // Verify
+        // Verificar
         const decrypted = await fpCrypto.decryptPayload(aad, rec);
         if (JSON.stringify(decrypted) !== JSON.stringify(parsed)) {
-            throw new MigrationVerifyError(`migrateLsKeysWhenIdbDown verify failed for ${lsKey}`);
+            throw new MigrationVerifyError(`Falló la verificación de migrateLsKeysWhenIdbDown para ${lsKey}`);
         }
     }
 }
 
-// --- Key material API (DB v7 cryptoMeta + espejo LS) -----------------------
+// --- API del material de clave (DB v7 cryptoMeta + espejo LS) -----------------------
 
 async function idbGetCryptoMeta() {
     if (!isIDBAvailable()) return null;
     const db = await openDB();
     try {
-        const rows = await idbGetAllRaw(db, CRYPTO_META_STORE);
+        const rows = await rawGetAll(db, CRYPTO_META_STORE);
         return rows.find(r => r.id === 'meta') || null;
     } finally {
         db.close();
@@ -792,7 +786,7 @@ async function hasEncryptedData() {
     const db = await openDB();
     try {
         for (const store of [STORE_NAME, BUDGETS_STORE, RECURRING_STORE, CUSTOM_CATEGORIES_STORE, AI_SETTINGS_STORE, SETTINGS_STORE]) {
-            const rows = await idbGetAllRaw(db, store);
+            const rows = await rawGetAll(db, store);
             if (rows.some(isEnvelope)) return true;
         }
         return false;
@@ -820,21 +814,33 @@ async function changePassphrase(current, next) {
     lsSaveCryptoMeta(meta);
 }
 
+// Reinicio destructivo (contraseña olvidada): elimina la base IndexedDB, todos los
+// espejos de localStorage y el flag del aviso de recuperación. Conserva preferencias
+// no sensibles (modo oscuro). Deja la app en estado "setup" para elegir otra contraseña.
+function deleteDatabase() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(DB_NAME);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+        // Otra pestaña mantiene la base abierta: no se puede borrar hasta cerrarla.
+        request.onblocked = () => reject(new Error('Cerrá las otras pestañas de la app e intentá de nuevo.'));
+    });
+}
+
+async function wipeAll() {
+    if (isIDBAvailable()) await deleteDatabase();
+    for (const key of [LS_KEY, LS_BUDGETS_KEY, LS_RECURRING_KEY, LS_CUSTOM_CATEGORIES_KEY, LS_AI_SETTINGS_KEY, LS_SETTINGS_KEY, LS_CRYPTO_META_KEY, LS_RECOVERY_WARNED_KEY]) {
+        localStorage.removeItem(key);
+    }
+    fpCrypto.reset();
+}
+
 async function hasEncryptionKey() {
     const m = await idbGetCryptoMeta().catch(() => null);
     return !!(m || lsLoadCryptoMeta());
 }
 
 // --- Accessores raw (bypass del límite) usados por el meta y la migración -----
-
-function idbGetAllRaw(db, storeName) {
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readonly');
-        const req = tx.objectStore(storeName).getAll();
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-}
 
 function idbPutRaw(db, storeName, record) {
     return new Promise((resolve, reject) => {
@@ -865,7 +871,7 @@ async function load() {
     }
 
     // Solo un fallo REAL de apertura de IndexedDB cae al fallback LS. Un fallo de
-    // MIGRACIÓN (p. ej. cifrado) must REJECTAR: la migración es lossless y aborta
+    // MIGRACIÓN (p. ej. cifrado) debe RECHAZAR: la migración es lossless y aborta
     // sin purgar el plaintext legacy, nunca devolviéndolo en claro (DE12).
     let db;
     try {
@@ -971,7 +977,7 @@ function fallbackAuthorityRecord(lsKey) {
     }
 }
 
-// --- Budget API ------------------------------------------------------
+// --- API de presupuestos ------------------------------------------------------
 
 async function loadBudgets() {
     if (!isIDBAvailable()) {
@@ -991,9 +997,7 @@ async function loadBudgets() {
             );
             const budgets = await idbGetAllBudgets(db);
             // Convertir array de {categoria, monto} a objeto {categoria: monto}
-            const result = {};
-            budgets.forEach(b => { result[b.categoria] = b.monto; });
-            return result;
+            return Object.fromEntries(budgets.map(b => [b.categoria, b.monto]));
         } finally {
             db.close();
         }
@@ -1023,7 +1027,7 @@ async function saveBudgets(budgets) {
     }
 }
 
-// --- Recurring API -----------------------------------------------------
+// --- API de recurrentes -----------------------------------------------------
 
 async function loadRecurring() {
     if (!isIDBAvailable()) {
@@ -1070,7 +1074,7 @@ async function saveRecurring(recurring) {
     }
 }
 
-// --- Custom categories API ---------------------------------------------
+// --- API de categorías personalizadas ---------------------------------------------
 
 async function loadCustomCategories() {
     if (!isIDBAvailable()) {
@@ -1116,7 +1120,7 @@ async function saveCustomCategories(categories) {
     }
 }
 
-// --- AI Settings API ----------------------------------------------------
+// --- API de ajustes de IA ----------------------------------------------------
 
 async function loadAiSettings() {
     if (!isIDBAvailable()) {
@@ -1146,7 +1150,7 @@ async function loadAiSettings() {
 
 async function saveAiSettings(settings) {
     if (!settings) {
-        // Clear settings
+        // Borrar ajustes
         if (!isIDBAvailable()) {
             localStorage.setItem(LS_AI_SETTINGS_KEY, JSON.stringify(fallbackDeletionRecord()));
             return;
@@ -1187,7 +1191,7 @@ async function saveAiSettings(settings) {
     }
 }
 
-// --- Currency Settings API ---------------------------------------------
+// --- API de ajustes de moneda ---------------------------------------------
 
 async function loadCurrencySettings() {
     if (!isIDBAvailable()) {
@@ -1217,7 +1221,7 @@ async function loadCurrencySettings() {
 
 async function saveCurrencySettings(settings) {
     if (!settings) {
-        // Clear settings
+        // Borrar ajustes
         if (!isIDBAvailable()) {
             localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(fallbackDeletionRecord()));
             return;
@@ -1278,7 +1282,7 @@ async function clearCurrencySettings() {
     localStorage.removeItem(LS_SETTINGS_KEY);
 }
 
-// --- Secure backup packages -----------------------------------------------
+// --- Paquetes de backup seguros -----------------------------------------------
 
 const BACKUP_STORES = [STORE_NAME, BUDGETS_STORE, RECURRING_STORE, CUSTOM_CATEGORIES_STORE, AI_SETTINGS_STORE, SETTINGS_STORE];
 const BACKUP_VERSION = 1;
@@ -1307,6 +1311,7 @@ function isValidCryptoMeta(meta) {
         && meta.id === 'meta'
         && meta.v === 1
         && meta.alg === 'PBKDF2-SHA256'
+        // Fijo a propósito: es parte del formato de backup v1 (no sigue a crypto.js).
         && meta.iterations === 600000
         && isBase64(meta.salt, 16)
         && isBase64(meta.wrappedDek, 48)
@@ -1364,7 +1369,7 @@ function emptyBackupPayload(store) {
 async function authenticateBackupPackage(bundle) {
     for (const store of BACKUP_STORES) {
         const payload = await fpCrypto.decryptPayload(store, bundle.stores[store][0]);
-        if (!isValidBackupPayload(store, payload)) throw new Error(`Invalid ${store} payload`);
+        if (!isValidBackupPayload(store, payload)) throw new Error(`Contenido inválido para el store ${store}`);
     }
 }
 
@@ -1372,8 +1377,8 @@ function commitBackupPackage(db, bundle) {
     return new Promise((resolve, reject) => {
         const tx = db.transaction([...BACKUP_STORES, CRYPTO_META_STORE], 'readwrite');
         tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error || new Error('Backup replacement failed'));
-        tx.onabort = () => reject(tx.error || new Error('Backup replacement aborted'));
+        tx.onerror = () => reject(tx.error || new Error('Falló el reemplazo con el backup'));
+        tx.onabort = () => reject(tx.error || new Error('Se abortó el reemplazo con el backup'));
 
         try {
             for (const store of BACKUP_STORES) {
@@ -1385,7 +1390,7 @@ function commitBackupPackage(db, bundle) {
             metaStore.clear();
             metaStore.put(bundle.cryptoMeta);
         } catch (err) {
-            try { tx.abort(); } catch { /* Transaction already aborted. */ }
+            try { tx.abort(); } catch { /* La transacción ya estaba abortada. */ }
             reject(err);
         }
     });
@@ -1409,14 +1414,14 @@ async function exportAll() {
     assertKeyReady();
     const db = await openDB();
     try {
-        const stores = {};
-        for (const store of BACKUP_STORES) {
-            const records = await idbGetAllRaw(db, store);
-            stores[store] = records.length === 0
+        const storeEntries = await Promise.all(BACKUP_STORES.map(async (store) => {
+            const records = await rawGetAll(db, store);
+            return [store, records.length === 0
                 ? [await encryptAndRecord(store, emptyBackupPayload(store))]
-                : records;
-        }
-        const metaRecords = await idbGetAllRaw(db, CRYPTO_META_STORE);
+                : records];
+        }));
+        const stores = Object.fromEntries(storeEntries);
+        const metaRecords = await rawGetAll(db, CRYPTO_META_STORE);
         const cryptoMeta = metaRecords.length === 1 && metaRecords[0].id === 'meta' ? metaRecords[0] : null;
         const bundle = {
             version: BACKUP_VERSION,
@@ -1425,7 +1430,7 @@ async function exportAll() {
             cryptoMeta,
             stores,
         };
-        if (!validateBackupPackage(bundle)) throw new Error('Cannot export an incomplete encrypted snapshot.');
+        if (!validateBackupPackage(bundle)) throw new Error('No se puede exportar un snapshot cifrado incompleto.');
         await authenticateBackupPackage(bundle);
         return bundle;
     } finally {
@@ -1434,16 +1439,16 @@ async function exportAll() {
 }
 
 async function importAll(bundle, passphrase) {
-    if (!validateBackupPackage(bundle)) return { ok: false, errors: ['Invalid backup package.'] };
+    if (!validateBackupPackage(bundle)) return { ok: false, errors: ['Paquete de backup inválido.'] };
 
     try {
         await fpCrypto.init(passphrase, bundle.cryptoMeta);
         await authenticateBackupPackage(bundle);
     } catch {
-        // A candidate key that authenticated metadata but not every store is unsafe.
-        // Lock rather than leaving a candidate key able to write existing ciphertext.
+        // Una clave candidata que autenticó el metadata pero no todos los stores es insegura.
+        // Se bloquea en lugar de dejar una clave candidata capaz de escribir sobre el cifrado existente.
         fpCrypto.reset();
-        return { ok: false, errors: ['Backup authentication failed.'] };
+        return { ok: false, errors: ['Falló la autenticación del backup.'] };
     }
 
     let db;
@@ -1452,7 +1457,7 @@ async function importAll(bundle, passphrase) {
         await commitBackupPackage(db, bundle);
     } catch {
         fpCrypto.reset();
-        return { ok: false, errors: ['Backup replacement failed.'] };
+        return { ok: false, errors: ['Falló el reemplazo con el backup.'] };
     } finally {
         if (db) db.close();
     }
@@ -1461,13 +1466,30 @@ async function importAll(bundle, passphrase) {
     return { ok: true, errors: [] };
 }
 
-// --- Exports ---------------------------------------------------------
+// Comprueba la contraseña de un backup SIN tocar datos ni la sesión activa:
+// la clave candidata se descarta siempre y se restaura la anterior. Permite
+// reintentar una contraseña equivocada sin bloquear la app.
+async function verifyBackupPassphrase(bundle, passphrase) {
+    if (!validateBackupPackage(bundle)) return false;
+    const restorePreviousKey = fpCrypto.snapshot();
+    try {
+        await fpCrypto.init(passphrase, bundle.cryptoMeta);
+        await authenticateBackupPackage(bundle);
+        return true;
+    } catch {
+        return false;
+    } finally {
+        restorePreviousKey();
+    }
+}
+
+// --- Exportaciones ---------------------------------------------------------
 
 // Soporte tanto para Node.js (vitest) como navegador
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, isIDBAvailable, initKey, changePassphrase, hasEncryptionKey, migrateEncryption, migrateLsKeysWhenIdbDown, MigrationVerifyError, EncryptedStorageReadError, StorageReadError, rawGetAll, rawPut, rawClear, exportAll, importAll, MIGRATION_PLAN };
+    module.exports = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, isIDBAvailable, initKey, changePassphrase, hasEncryptionKey, wipeAll, migrateEncryption, migrateLsKeysWhenIdbDown, MigrationVerifyError, EncryptedStorageReadError, StorageReadError, rawGetAll, rawPut, rawClear, exportAll, importAll, verifyBackupPassphrase, MIGRATION_PLAN };
 }
 
 if (typeof window !== 'undefined') {
-    window.storage = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, initKey, changePassphrase, hasEncryptionKey, exportAll, importAll };
+    window.storage = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, initKey, changePassphrase, hasEncryptionKey, wipeAll, exportAll, importAll, verifyBackupPassphrase };
 }

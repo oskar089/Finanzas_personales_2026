@@ -16,7 +16,8 @@ test('setup cifrado, alta de gasto y persistencia tras recargar', async ({ page 
 
     // 1) Primer uso: el gate de cifrado pide configurar la contraseña
     await page.goto('/');
-    await expect(page.locator('#passphraseModal')).toBeVisible();
+    // El foco llega con shown.bs.modal: antes de eso Bootstrap ignora un hide() (modal en transición)
+    await expect(page.locator('#newPassphrase')).toBeFocused();
     await page.locator('#newPassphrase').fill(PASSPHRASE);
     await page.locator('#confirmPassphrase').fill(PASSPHRASE);
     await page.locator('#btnSetPassphrase').click();
@@ -48,6 +49,112 @@ test('setup cifrado, alta de gasto y persistencia tras recargar', async ({ page 
     await expect(page.locator('#passphraseModal')).toBeHidden();
     await expect(page.locator('#date')).not.toHaveValue('');
     await expect(page.locator('#expensesTable')).toContainText('Movimiento E2E');
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
+test('contraseña olvidada: reinicio con confirmación vuelve al setup sin datos', async ({ page }) => {
+    await page.goto('/');
+    // El foco llega con shown.bs.modal: antes de eso Bootstrap ignora un hide() (modal en transición)
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+    await page.locator('#amount').fill('50');
+    await page.locator('#category').fill('E2E');
+    await page.locator('#description').fill('Dato a borrar');
+    await page.locator('#date').fill('2026-08-15');
+    await page.locator('#btnSubmit').click();
+    await expect(page.locator('#expensesTable')).toContainText('Dato a borrar');
+
+    await page.reload();
+    await expect(page.locator('#passphraseUnlockFields')).toBeVisible();
+    await page.locator('#btnForgotPassphrase').click();
+
+    // Sin escribir la palabra de confirmación el borrado queda deshabilitado
+    await expect(page.locator('#btnConfirmReset')).toBeDisabled();
+    await page.locator('#resetConfirmText').fill('borrar mal');
+    await expect(page.locator('#btnConfirmReset')).toBeDisabled();
+    await page.locator('#resetConfirmText').fill('BORRAR');
+    await page.locator('#btnConfirmReset').click();
+
+    // Tras la recarga vuelve al setup y no queda ningún dato anterior
+    await expect(page.locator('#passphraseSetupFields')).toBeVisible();
+    await page.locator('#newPassphrase').fill('otra-clave-2026');
+    await page.locator('#confirmPassphrase').fill('otra-clave-2026');
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+    await expect(page.locator('#expensesTable')).not.toContainText('Dato a borrar');
+});
+
+test('recurrente: se crea desde el formulario y se genera como movimiento al reabrir', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+
+    await page.goto('/');
+    // El foco llega con shown.bs.modal: antes de eso Bootstrap ignora un hide() (modal en transición)
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+
+    // El formulario sale de la plantilla y sus labels quedan asociados a los controles
+    await page.locator('#btnRecurringConfig').click();
+    await page.locator('#btnAddRecurring').click();
+    const form = page.locator('#recurringList .recurring-form');
+    await form.getByLabel('Monto').fill('42');
+    await form.getByLabel('Categoría').selectOption({ index: 1 });
+    await form.getByLabel('Descripción').fill('Recurrente E2E');
+    await form.getByLabel('Día del mes (1-31)').fill('1');
+    await page.locator('.save-recurring').click();
+    await expect(page.locator('#recurringContainer')).toContainText('Recurrente E2E');
+
+    // Al reabrir, el recurrente del día 1 se genera como movimiento
+    await page.reload();
+    await page.locator('#unlockPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnUnlock').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#expensesTable')).toContainText('Recurrente E2E');
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('ajustes de IA: defaults por proveedor y rechazo de URL base inválida', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+
+    await page.goto('/');
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+
+    await page.locator('#btnAiSettings').click();
+    await expect(page.locator('#aiSettingsModal')).toBeVisible();
+    // shown.bs.modal repuebla el formulario desde storage: hay que esperarlo antes de editar
+    await expect(page.locator('#aiModel')).toHaveValue('gemma3:4b');
+
+    // Al cambiar de proveedor se cargan URL y modelo por defecto desde la config de ai-providers
+    await page.locator('#aiProvider').selectOption('claude');
+    await expect(page.locator('#aiBaseUrl')).toHaveValue('https://api.anthropic.com');
+    await expect(page.locator('#aiModel')).toHaveValue('claude-sonnet-4-20250514');
+
+    // El proveedor local también trae su modelo por defecto (no debe quedar vacío ni 'undefined')
+    await page.locator('#aiProvider').selectOption('local');
+    await expect(page.locator('#aiBaseUrl')).toHaveValue('http://localhost:11434');
+    await expect(page.locator('#aiModel')).toHaveValue('gemma3:4b');
+
+    // Una URL base inválida no se guarda
+    await page.locator('#aiBaseUrl').fill('no-es-una-url');
+    await page.locator('#btnSaveAiSettings').click();
+    await expect(page.locator('#aiSettingsModal')).toBeVisible();
+    await expect(page.locator('.toast', { hasText: 'La URL base no es válida' })).toBeVisible();
 
     expect(errors, errors.join('\n')).toEqual([]);
 });

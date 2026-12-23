@@ -9,6 +9,7 @@ const ENVELOPE_VERSION = 1;
 const CIPHER_ALG = 'AES-GCM-256';
 const KDF_ALG = 'PBKDF2-SHA256';
 const PBKDF2_ITERATIONS = 600000;
+const CRYPTO_MIN_PASSPHRASE_CHARS = 8; // única fuente de verdad del largo mínimo en este módulo
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const DEK_BYTES = 32;
@@ -27,7 +28,7 @@ class SecureContextError extends Error {
 }
 
 class PassphraseTooShortError extends Error {
-    constructor(message = 'La contraseña debe tener mínimo 8 caracteres.') {
+    constructor(message = `La contraseña debe tener mínimo ${CRYPTO_MIN_PASSPHRASE_CHARS} caracteres.`) {
         super(message);
         this.name = 'PassphraseTooShortError';
     }
@@ -95,19 +96,21 @@ async function deriveKek(passphrase, salt, iterations) {
     };
 }
 
-async function wrapDek(passphrase) {
-    const { kek, wrapIv } = await deriveKek(passphrase, state.salt, state.iterations);
-    const wrapped = await globalThis.crypto.subtle.wrapKey('raw', state.dek, kek, { name: 'AES-GCM', iv: wrapIv, tagLength: 128 });
+async function wrapDek(passphrase, keys) {
+    const { kek, wrapIv } = await deriveKek(passphrase, keys.salt, keys.iterations);
+    const wrapped = await globalThis.crypto.subtle.wrapKey('raw', keys.dek, kek, { name: 'AES-GCM', iv: wrapIv, tagLength: 128 });
     return toB64(wrapped);
 }
 
-async function buildMeta(passphrase) {
+// `keys` = { salt, dek, iterations } candidatos: el estado activo solo cambia
+// cuando todo salió bien (asignación única de `state`).
+async function buildMeta(passphrase, keys) {
     return {
         v: ENVELOPE_VERSION,
         alg: KDF_ALG,
-        iterations: state.iterations,
-        salt: toB64(state.salt),
-        wrappedDek: await wrapDek(passphrase),
+        iterations: keys.iterations,
+        salt: toB64(keys.salt),
+        wrappedDek: await wrapDek(passphrase, keys),
         updatedAt: Date.now(),
     };
 }
@@ -116,47 +119,49 @@ async function buildMeta(passphrase) {
 
 async function init(passphrase, meta) {
     assertSecureContext();
-    if (typeof passphrase !== 'string' || passphrase.length < 8) throw new PassphraseTooShortError();
+    if (typeof passphrase !== 'string' || passphrase.length < CRYPTO_MIN_PASSPHRASE_CHARS) throw new PassphraseTooShortError();
 
     if (!meta) {
         // Primer arranque: salt fresco + DEK aleatorio; el caller persiste el meta.
-        state.salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES));
-        state.dek = await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-        state.ready = true;
-        state.meta = await buildMeta(passphrase);
-        return state.meta;
+        const keys = {
+            ...state,
+            salt: globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES)),
+            dek: await globalThis.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'])
+        };
+        const newMeta = await buildMeta(passphrase, keys);
+        state = { ...keys, ready: true, meta: newMeta };
+        return newMeta;
     }
 
     // Desbloqueo: la KEK desenvuelve el DEK guardado (GCM autenticado).
     const { kek, wrapIv } = await deriveKek(passphrase, fromB64(meta.salt), meta.iterations || PBKDF2_ITERATIONS);
+    let dek;
     try {
-        state.dek = await globalThis.crypto.subtle.unwrapKey('raw', fromB64(meta.wrappedDek), kek,
+        dek = await globalThis.crypto.subtle.unwrapKey('raw', fromB64(meta.wrappedDek), kek,
             { name: 'AES-GCM', iv: wrapIv, tagLength: 128 },
             { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
     } catch {
         // El wrap GCM solo falla con una KEK equivocada => contraseña incorrecta (DE5).
         throw new WrongPassphraseError();
     }
-    state.salt = fromB64(meta.salt);
-    state.iterations = meta.iterations || PBKDF2_ITERATIONS;
-    state.ready = true;
-    state.meta = meta;
+    state = { ...state, dek, salt: fromB64(meta.salt), iterations: meta.iterations || PBKDF2_ITERATIONS, ready: true, meta };
     return meta;
 }
 
 // --- changePassphrase: re-envuelve el MISMO DEK, nunca re-cifra (DE6) ------
 
 async function changePassphrase(current, next) {
-    if (typeof next !== 'string' || next.length < 8) throw new PassphraseTooShortError();
+    if (typeof next !== 'string' || next.length < CRYPTO_MIN_PASSPHRASE_CHARS) throw new PassphraseTooShortError();
     if (!state.ready) throw new EncryptionNotReadyError();
 
     // Re-autenticar con la contraseña actual (el wrap GCM solo acepta la KEK correcta).
     await init(current, state.meta); // WrongPassphraseError si current no coincide (DE5)
 
     // Re-envolver el mismo DEK con salt fresco + la nueva contraseña (DE6).
-    state.salt = globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES));
-    state.meta = await buildMeta(next);
-    return state.meta; // el caller persiste { salt, wrappedDek, iterations }
+    const keys = { ...state, salt: globalThis.crypto.getRandomValues(new Uint8Array(SALT_BYTES)) };
+    const newMeta = await buildMeta(next, keys);
+    state = { ...keys, meta: newMeta };
+    return newMeta; // el caller persiste { salt, wrappedDek, iterations }
 }
 
 // --- Envelope de payload: AES-GCM-256, IV 12B aleatorio, AAD = store -------
@@ -199,9 +204,19 @@ function reset() {
     state = { ready: false, dek: null, salt: null, iterations: PBKDF2_ITERATIONS, meta: null };
 }
 
+// Captura la clave activa y devuelve una función que la restaura. Es opaca a
+// propósito: no expone el DEK ni el salt a quien la recibe. Sirve para probar
+// una contraseña candidata (p. ej. de un backup) sin perder la sesión actual.
+function snapshot() {
+    // Copia: init()/changePassphrase() mutan los campos de `state`; sin copia, el
+    // restore devolvería la clave candidata en lugar de la original.
+    const saved = { ...state };
+    return () => { state = { ...saved }; };
+}
+
 // --- Exports: window.fpCrypto (NUNCA window.crypto) + module.exports --------
 
-const publicApi = { init, changePassphrase, encryptPayload, decryptPayload, isEncryptionReady, assertSecureContext, toB64, fromB64, reset };
+const publicApi = { init, changePassphrase, encryptPayload, decryptPayload, isEncryptionReady, assertSecureContext, toB64, fromB64, reset, snapshot };
 
 if (typeof module !== 'undefined' && module.exports) module.exports = publicApi;
 if (typeof window !== 'undefined') window.fpCrypto = publicApi; // no usar window.crypto: colisiona con el global de Web Crypto

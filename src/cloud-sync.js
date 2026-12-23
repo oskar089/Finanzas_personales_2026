@@ -1,4 +1,4 @@
-// Secure backup UI orchestration.
+// Orquestación de la UI de backup seguro.
 
 const ACCEPTED_BACKUP_TYPES = new Set(['', 'application/json', 'application/octet-stream']);
 
@@ -45,7 +45,7 @@ function createCloudSync(dependencies = {}) {
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
-            reader.onerror = () => reject(reader.error || new Error('File read failed.'));
+            reader.onerror = () => reject(reader.error || new Error('Falló la lectura del archivo.'));
             reader.readAsText(file);
         });
     }
@@ -61,35 +61,17 @@ function createCloudSync(dependencies = {}) {
         disableInteractiveControls();
         page.body.setAttribute('aria-busy', 'true');
 
-        let overlay = page.getElementById('backupImportLock');
-        if (!overlay) {
-            overlay = page.createElement('div');
-            overlay.id = 'backupImportLock';
-            overlay.className = 'position-fixed top-0 start-0 end-0 bottom-0 bg-body-tertiary d-flex align-items-center justify-content-center text-center p-4';
-            overlay.style.zIndex = '2090';
-            page.body.appendChild(overlay);
-        }
-
-        overlay.replaceChildren();
-        const panel = page.createElement('div');
-        const title = page.createElement('h2');
-        title.className = 'h4 mb-3';
-        title.textContent = canReload ? '🔒 Backup import failed' : '🔒 Restoring backup';
-        const detail = page.createElement('p');
-        detail.className = 'text-muted mb-0';
-        detail.textContent = message;
-        panel.append(title, detail);
-
-        if (canReload) {
-            const reloadButton = page.createElement('button');
-            reloadButton.type = 'button';
-            reloadButton.className = 'btn btn-primary mt-3';
-            reloadButton.textContent = 'Reload and unlock';
-            reloadButton.addEventListener('click', reload);
-            panel.appendChild(reloadButton);
-        }
-
-        overlay.appendChild(panel);
+        // La estructura del overlay vive en index.html; acá solo se muestra y se rellena.
+        const overlay = page.getElementById('backupImportLock');
+        page.getElementById('backupImportLockTitle').textContent = canReload ? '🔒 Falló la importación del backup' : '🔒 Restaurando backup';
+        page.getElementById('backupImportLockDetail').textContent = message;
+        const reloadButton = page.getElementById('backupImportReload');
+        reloadButton.classList.toggle('d-none', !canReload);
+        // disableInteractiveControls() también deshabilitó este botón: se reactiva a propósito.
+        reloadButton.disabled = false;
+        reloadButton.onclick = reload;
+        overlay.classList.remove('d-none');
+        overlay.classList.add('d-flex');
     }
 
     async function downloadPackage() {
@@ -106,7 +88,7 @@ function createCloudSync(dependencies = {}) {
             URL.revokeObjectURL(url);
             return { ok: true };
         } catch {
-            showError('Could not create the backup file.');
+            showError('No se pudo crear el archivo de backup.');
             return { ok: false };
         }
     }
@@ -118,29 +100,44 @@ function createCloudSync(dependencies = {}) {
         let passphrase = passphraseInput.value;
 
         if (!passphrase) {
-            errorEl.textContent = 'Enter the backup passphrase.';
+            errorEl.textContent = 'Ingresá la contraseña del backup.';
+            return { ok: false };
+        }
+
+        // Verificar antes de bloquear: una contraseña equivocada se corrige
+        // en el mismo modal, sin recargar ni perder la sesión.
+        let verified = false;
+        try {
+            verified = await getStorage().verifyBackupPassphrase(bundle, passphrase);
+        } catch {
+            verified = false;
+        }
+        if (!verified) {
+            passphraseInput.value = '';
+            passphrase = '';
+            errorEl.textContent = 'Contraseña incorrecta o backup dañado. Probá de nuevo.';
             return { ok: false };
         }
 
         passphraseInput.value = '';
         getModal()?.hide();
-        setImportLock('Restoring backup. Please wait.', false);
+        setImportLock('Restaurando backup. Esperá un momento.', false);
 
         try {
             const result = await getStorage().importAll(bundle, passphrase);
             if (!result || !result.ok) {
-                setImportLock('Backup import failed. Reload and unlock before continuing.', true);
-                showError('Backup import failed. Reload and unlock before continuing.');
+                setImportLock('Falló la importación del backup. Recargá y desbloqueá antes de continuar.', true);
+                showError('Falló la importación del backup. Recargá y desbloqueá antes de continuar.');
                 return { ok: false };
             }
 
-            setImportLock('Backup restored. Reloading...', false);
-            getToast()?.showSuccess('Backup restored. Reloading...');
+            setImportLock('Backup restaurado. Recargando...', false);
+            getToast()?.showSuccess('Backup restaurado. Recargando...');
             reload();
             return { ok: true };
         } catch {
-            setImportLock('Backup import failed. Reload and unlock before continuing.', true);
-            showError('Backup import failed. Reload and unlock before continuing.');
+            setImportLock('Falló la importación del backup. Recargá y desbloqueá antes de continuar.', true);
+            showError('Falló la importación del backup. Recargá y desbloqueá antes de continuar.');
             return { ok: false };
         } finally {
             passphrase = '';
@@ -152,9 +149,9 @@ function createCloudSync(dependencies = {}) {
         const list = page.getElementById('importBundleInfo');
         const createdAt = new Date(bundle.timestamp);
         const details = [
-            `Created: ${Number.isNaN(createdAt.getTime()) ? bundle.timestamp || 'unknown' : createdAt.toLocaleString()}`,
-            `Database version: ${bundle.dbVersion ?? 'unknown'}`,
-            `Encrypted stores: ${Object.keys(bundle.stores).length}`,
+            `Creado: ${Number.isNaN(createdAt.getTime()) ? bundle.timestamp || 'desconocido' : createdAt.toLocaleString()}`,
+            `Versión de base de datos: ${bundle.dbVersion ?? 'desconocida'}`,
+            `Almacenes cifrados: ${Object.keys(bundle.stores).length}`,
         ];
         list.replaceChildren(...details.map((detail) => {
             const item = page.createElement('li');
@@ -163,13 +160,16 @@ function createCloudSync(dependencies = {}) {
         }));
         page.getElementById('importPassphrase').value = '';
         page.getElementById('importError').textContent = '';
-        page.getElementById('btnConfirmImport').onclick = () => confirmImport(bundle);
+        function handleConfirmImportClick() {
+            return confirmImport(bundle);
+        }
+        page.getElementById('btnConfirmImport').onclick = handleConfirmImportClick;
         getModal()?.show();
     }
 
     async function handlePickedFile(file) {
         if (!isBackupFile(file)) {
-            showError('Choose a valid .fpkg backup file.');
+            showError('Elegí un archivo de backup .fpkg válido.');
             return { ok: false };
         }
 
@@ -177,7 +177,7 @@ function createCloudSync(dependencies = {}) {
         try {
             text = await readFileAsText(file);
         } catch {
-            showError('Could not read the backup file.');
+            showError('No se pudo leer el archivo de backup.');
             return { ok: false };
         }
 
@@ -185,12 +185,12 @@ function createCloudSync(dependencies = {}) {
         try {
             bundle = JSON.parse(text);
         } catch {
-            showError('The backup file is not valid JSON.');
+            showError('El archivo de backup no es un JSON válido.');
             return { ok: false };
         }
 
         if (!isCandidateBundle(bundle)) {
-            showError('The backup package has an unsupported format.');
+            showError('El paquete de backup tiene un formato no soportado.');
             return { ok: false };
         }
 
@@ -201,21 +201,22 @@ function createCloudSync(dependencies = {}) {
     async function uploadPackage() {
         const input = getDocument().getElementById('fileInputFPKG');
         if (!input) {
-            showError('Backup file input is unavailable.');
+            showError('No se encontró el campo del archivo de backup.');
             return { ok: false };
         }
 
         input.value = '';
         input.click();
         return new Promise((resolve) => {
-            input.onchange = async (event) => {
+            const handleFilePicked = async (event) => {
                 try {
                     resolve(await handlePickedFile(event.target.files?.[0]));
                 } catch {
-                    showError('Could not read the backup file.');
+                    showError('No se pudo leer el archivo de backup.');
                     resolve({ ok: false });
                 }
             };
+            input.onchange = handleFilePicked;
         });
     }
 

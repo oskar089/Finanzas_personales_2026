@@ -74,3 +74,20 @@ td .form-control.form-control-sm {
     padding: 0.15rem 0.35rem;
     font-size: 0.875rem;
 }
+
+.progress-thin {
+    height: 8px;
+}
+
+.btn-close-xs {
+    font-size: 0.55em;
+}
+
+.backup-import-lock {
+    z-index: 2090;
+}
+
+/* Pantallas de error fatal (reemplaza style inline para cumplir la CSP) */
+.overlay-fatal {
+    z-index: 2080;
+}

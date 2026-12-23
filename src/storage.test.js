@@ -1482,6 +1482,43 @@ describe('storage secure complete backup packages', () => {
         expect(await rawBackupSnapshot()).toEqual(before);
     });
 
+    it('verifyBackupPassphrase rejects a wrong passphrase and keeps the active session key', async () => {
+        await seedCompleteBackupState('source');
+        const bundle = cloneBundle(await storage.exportAll());
+        // Meta bien formada pero de OTRA clave (mismo salt en los envelopes): la
+        // estructura valida, init() desenvuelve la clave candidata y la autenticación
+        // de los stores falla. La clave activa debe volver intacta.
+        window.fpCrypto.reset();
+        const foreignMeta = await window.fpCrypto.init('different-passphrase');
+        bundle.cryptoMeta = { id: 'meta', ...foreignMeta };
+        for (const store of Object.keys(bundle.stores)) bundle.stores[store][0].salt = foreignMeta.salt;
+        await storage.initKey(TEST_PASSPHRASE);
+        await seedCompleteBackupState('destination');
+        const before = await rawBackupSnapshot();
+        const loadedBefore = await storage.load();
+        expect(loadedBefore.length).toBeGreaterThan(0);
+
+        expect(await storage.verifyBackupPassphrase(bundle, 'different-passphrase')).toBe(false);
+        expect(window.fpCrypto.isEncryptionReady()).toBe(true);
+        // La clave activa sigue siendo la original (no la del backup candidato).
+        expect(await storage.load()).toEqual(loadedBefore);
+        expect(await rawBackupSnapshot()).toEqual(before);
+        // La clave activa sigue sirviendo: se puede guardar y leer.
+        await storage.save([]);
+        expect(await storage.load()).toEqual([]);
+    });
+
+    it('verifyBackupPassphrase accepts the right passphrase without altering persisted bytes or the active key', async () => {
+        await seedCompleteBackupState('source');
+        const bundle = cloneBundle(await storage.exportAll());
+        await seedCompleteBackupState('destination');
+        const before = await rawBackupSnapshot();
+
+        expect(await storage.verifyBackupPassphrase(bundle, TEST_PASSPHRASE)).toBe(true);
+        expect(window.fpCrypto.isEncryptionReady()).toBe(true);
+        expect(await rawBackupSnapshot()).toEqual(before);
+    });
+
     it('rejects partial and duplicate-envelope packages without changing persisted bytes', async () => {
         await seedCompleteBackupState('source');
         const source = await storage.exportAll();
@@ -1629,5 +1666,32 @@ describe('storage.* fail-closed en lectura (StorageReadError)', () => {
             globalThis.indexedDB = original;
             localStorage.removeItem('finanzas:crypto-meta:v1');
         }
+    });
+});
+
+// -------------------------------------------------------------------
+// storage.wipeAll() — reinicio destructivo cuando se olvida la contraseña
+// -------------------------------------------------------------------
+describe('storage.wipeAll()', () => {
+    it('borra datos, clave y espejos de localStorage y deja la app lista para un nuevo setup', { timeout: 30000 }, async () => {
+        await storage.save([
+            { id: 'w1', tipo: 'expense', monto: 10, categoria: 'Comida', descripcion: 'Cena', fecha: '2026-08-01' }
+        ]);
+        localStorage.setItem('finanzas:dark-mode', 'dark');
+        localStorage.setItem('finanzas:recovery-warned', '1');
+        expect(await storage.hasEncryptionKey()).toBe(true);
+
+        await storage.wipeAll();
+
+        expect(await storage.hasEncryptionKey()).toBe(false);
+        expect(localStorage.getItem('finanzas:gastos:v1')).toBeNull();
+        expect(localStorage.getItem('finanzas:crypto-meta:v1')).toBeNull();
+        expect(localStorage.getItem('finanzas:recovery-warned')).toBeNull();
+        // Preferencias no sensibles se conservan
+        expect(localStorage.getItem('finanzas:dark-mode')).toBe('dark');
+
+        // Tras el wipe se puede configurar una contraseña nueva y los datos viejos no existen
+        await storage.initKey('nueva-clave-1234');
+        expect(await storage.load()).toEqual([]);
     });
 });

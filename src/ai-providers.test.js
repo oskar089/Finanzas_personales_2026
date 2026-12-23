@@ -187,6 +187,61 @@ describe('getActiveProvider()', () => {
 // -------------------------------------------------------------------
 // openaiCompatibleFetch() — local provider
 // -------------------------------------------------------------------
+describe('isValidHttpUrl()', () => {
+    it('accepts http and https URLs', () => {
+        expect(aiProviders.isValidHttpUrl('http://localhost:11434')).toBe(true);
+        expect(aiProviders.isValidHttpUrl('https://api.openai.com')).toBe(true);
+    });
+
+    it('rejects empty values, other protocols and malformed URLs', () => {
+        expect(aiProviders.isValidHttpUrl('')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('ftp://example.com')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('javascript:alert(1)')).toBe(false);
+        expect(aiProviders.isValidHttpUrl('not a url')).toBe(false);
+    });
+});
+
+describe('isSecureProviderUrl()', () => {
+    it('accepts https for any host', () => {
+        expect(aiProviders.isSecureProviderUrl('https://api.openai.com')).toBe(true);
+        expect(aiProviders.isSecureProviderUrl('https://mi-servidor.example.com:8443/v1')).toBe(true);
+    });
+
+    it('accepts http only for loopback and private-network hosts', () => {
+        for (const url of [
+            'http://localhost:11434',
+            'http://127.0.0.1:11434',
+            'http://[::1]:11434',
+            'http://192.168.1.50:11434',
+            'http://10.0.0.7:11434',
+            'http://172.16.4.2:11434',
+            'http://172.31.255.1:11434',
+            'http://mi-pc.local:11434'
+        ]) {
+            expect(aiProviders.isSecureProviderUrl(url), url).toBe(true);
+        }
+    });
+
+    it('rejects http on public hosts (the API key would travel in clear text)', () => {
+        for (const url of [
+            'http://api.openai.com',
+            'http://example.com:11434',
+            'http://8.8.8.8',
+            'http://172.32.0.1',
+            'http://192.169.1.1',
+            'http://localhost.evil.com'
+        ]) {
+            expect(aiProviders.isSecureProviderUrl(url), url).toBe(false);
+        }
+    });
+
+    it('rejects malformed values and other protocols', () => {
+        expect(aiProviders.isSecureProviderUrl('')).toBe(false);
+        expect(aiProviders.isSecureProviderUrl('ftp://localhost')).toBe(false);
+        expect(aiProviders.isSecureProviderUrl('not a url')).toBe(false);
+    });
+});
+
 describe('openaiCompatibleFetch()', () => {
     it('POSTs to /v1/chat/completions with correct body for local', async () => {
         const fetchFn = mockFetch({
@@ -243,7 +298,7 @@ describe('openaiCompatibleFetch()', () => {
 
         await expect(
             aiProviders.openaiCompatibleFetch(defaultSettings, sampleMessages)
-        ).rejects.toThrow('OpenAI-compatible request failed: 401 Unauthorized');
+        ).rejects.toThrow('Falló la petición a OpenAI (compatible): 401 Unauthorized');
     });
 });
 
@@ -341,7 +396,7 @@ describe('geminiFetch()', () => {
 
         await expect(
             aiProviders.geminiFetch(geminiSettings, sampleMessages)
-        ).rejects.toThrow('Gemini request failed: 403 Forbidden');
+        ).rejects.toThrow('Falló la petición a Gemini: 403 Forbidden');
     });
 });
 
@@ -365,6 +420,7 @@ describe('claudeFetch()', () => {
         expect(url).toBe('https://api.anthropic.com/v1/messages');
         expect(opts.headers['x-api-key']).toBe('claude-key');
         expect(opts.headers['anthropic-version']).toBe('2023-06-01');
+        expect(opts.headers['anthropic-dangerous-direct-browser-access']).toBe('true');
 
         const body = JSON.parse(opts.body);
         expect(body.model).toBe('claude-sonnet-4-20250514');
@@ -394,7 +450,7 @@ describe('claudeFetch()', () => {
 
         await expect(
             aiProviders.claudeFetch(claudeSettings, sampleMessages)
-        ).rejects.toThrow('Claude request failed: 401 Unauthorized');
+        ).rejects.toThrow('Falló la petición a Claude: 401 Unauthorized');
     });
 });
 
@@ -456,7 +512,7 @@ describe('chatCompletion() routing', () => {
 
         await expect(
             aiProviders.chatCompletion(sampleMessages)
-        ).rejects.toThrow('Unknown provider: unknown');
+        ).rejects.toThrow('Proveedor desconocido: unknown');
     });
 });
 

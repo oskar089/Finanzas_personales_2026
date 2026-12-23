@@ -15,14 +15,22 @@ const MIME = {
     '.woff2': 'font/woff2'
 };
 
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
     let filePath = req.url.split('?')[0];
     if (filePath === '/') filePath = '/index.html';
 
-    // Sanitize: prevent path traversal
+    // Sanear la ruta: evitar path traversal
     const safePath = path.normalize(path.join(__dirname, filePath));
     const relativePath = path.relative(__dirname, safePath);
     if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden');
+        return;
+    }
+
+    // Solo desarrollo: no servir archivos ocultos (.git, .env) ni dependencias
+    const hiddenSegment = relativePath.split(path.sep).some(seg => seg.startsWith('.') || seg === 'node_modules');
+    if (hiddenSegment) {
         res.writeHead(403, { 'Content-Type': 'text/plain' });
         res.end('Forbidden');
         return;
@@ -41,9 +49,11 @@ const server = http.createServer((req, res) => {
         });
         res.end(data);
     });
-});
+}
 
-server.listen(PORT, () => {
+const server = http.createServer(handleRequest);
+
+server.listen(PORT, '127.0.0.1', () => {
     console.log(`\n  Servidor corriendo en http://localhost:${PORT}`);
     console.log('  Presiona Ctrl+C para detener\n');
 });
