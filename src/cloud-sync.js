@@ -104,6 +104,21 @@ function createCloudSync(dependencies = {}) {
             return { ok: false };
         }
 
+        // Verificar antes de bloquear: una contraseña equivocada se corrige
+        // en el mismo modal, sin recargar ni perder la sesión.
+        let verified = false;
+        try {
+            verified = await getStorage().verifyBackupPassphrase(bundle, passphrase);
+        } catch {
+            verified = false;
+        }
+        if (!verified) {
+            passphraseInput.value = '';
+            passphrase = '';
+            errorEl.textContent = 'Contraseña incorrecta o backup dañado. Probá de nuevo.';
+            return { ok: false };
+        }
+
         passphraseInput.value = '';
         getModal()?.hide();
         setImportLock('Restaurando backup. Esperá un momento.', false);

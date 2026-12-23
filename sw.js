@@ -5,7 +5,7 @@
 // Cache-first para CDN (no cambian y tienen SRI).
 // =====================================================================
 
-const CACHE_NAME = 'finanzas-v9';
+const CACHE_NAME = 'finanzas-v10';
 // Rutas relativas: en GitHub Pages el sitio se sirve en un subpath
 // (https://<user>.github.io/<repo>/), y los assets absolutos con "/" romperían.
 const ASSETS = [
@@ -31,35 +31,31 @@ const ASSETS = [
 
 // --- Instalación: pre-cache de assets -------------------------------
 
-self.addEventListener('install', (event) => {
+function handleInstall(event) {
     event.waitUntil(
         caches.open(CACHE_NAME)
             .then(cache => cache.addAll(ASSETS))
             .then(() => self.skipWaiting())
     );
-});
+}
+self.addEventListener('install', handleInstall);
 
 // --- Activación: limpiar caches viejos ------------------------------
 
-self.addEventListener('activate', (event) => {
+function handleActivate(event) {
     event.waitUntil(
         caches.keys().then(keys =>
             Promise.all(
                 keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
             )
-        ).then(() => {
-            // Avisar a todas las pestañas que hay una nueva versión
-            self.clients.matchAll().then(clients => {
-                clients.forEach(client => client.postMessage({ type: 'SW_UPDATED' }));
-            });
-            return self.clients.claim();
-        })
+        ).then(() => self.clients.claim())
     );
-});
+}
+self.addEventListener('activate', handleActivate);
 
-// --- Fetch: network-first local, cache-first CDN --------------------
+// --- Fetch: red primero en local, cache primero en CDN --------------------
 
-self.addEventListener('fetch', (event) => {
+function handleFetch(event) {
     const url = new URL(event.request.url);
 
     // Ollama API: siempre ir a la red (nunca cachear respuestas de IA)
@@ -67,8 +63,8 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // CDN assets (Bootstrap, Chart.js): cache-first
-    // Note: only these have SRI integrity hashes in the script tag
+    // Recursos de CDN (Bootstrap, Chart.js): primero el cache
+    // Nota: solo estos tienen hashes SRI en el tag script
     if (url.origin !== location.origin) {
         event.respondWith(
             caches.match(event.request)
@@ -77,7 +73,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Local assets: network-first (fallback a cache si offline)
+    // Recursos locales: primero la red (cache si no hay conexión)
     event.respondWith(
         fetch(event.request)
             .then(response => {
@@ -92,4 +88,5 @@ self.addEventListener('fetch', (event) => {
             })
             .catch(() => caches.match(event.request))
     );
-});
+}
+self.addEventListener('fetch', handleFetch);

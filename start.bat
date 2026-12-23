@@ -77,5 +77,5 @@ if /i "%RUN_TESTS%"=="s" (
 :: 5. Levantar servidor
 echo.
 echo  [..] Abriendo http://localhost:3000 ...
-start http://localhost:3000
+start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:3000"
 node server.js

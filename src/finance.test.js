@@ -694,6 +694,48 @@ describe('calculateMonthlyTrend()', () => {
 });
 
 // -------------------------------------------------------------------
+// generateRecurringEntries(): dedupe por recurringId y listMonths()
+// -------------------------------------------------------------------
+describe('generateRecurringEntries() - recurringId', () => {
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const rec = [{ id: 'rX', tipo: 'expense', monto: 500, categoria: 'Hogar', descripcion: 'Alquiler', diaMes: 1, fechaInicio: '2020-01', activo: true }];
+
+    it('la entry generada lleva el recurringId de su recurrente', () => {
+        const result = finance.generateRecurringEntries(rec, [], currentMonth);
+        expect(result).toHaveLength(1);
+        expect(result[0].recurringId).toBe('rX');
+    });
+
+    it('no regenera si la entry generada fue editada (monto, categoria y dia distintos)', () => {
+        const edited = [{ id: 'e1', recurringId: 'rX', tipo: 'expense', monto: 650, categoria: 'Otro', descripcion: 'Alquiler (ajustado)', fecha: `${currentMonth}-01` }];
+        expect(finance.generateRecurringEntries(rec, edited, currentMonth)).toHaveLength(0);
+    });
+
+    it('un recurringId de OTRO mes no cuenta como existente', () => {
+        const prev = [{ id: 'e1', recurringId: 'rX', tipo: 'expense', monto: 500, categoria: 'Hogar', descripcion: 'Alquiler', fecha: '2020-01-01' }];
+        expect(finance.generateRecurringEntries(rec, prev, currentMonth)).toHaveLength(1);
+    });
+
+    it('entries legacy (sin recurringId) editadas en monto no se duplican en el mismo mes', () => {
+        const legacy = [{ id: 'e1', tipo: 'expense', monto: 650, categoria: 'Hogar', descripcion: 'Alquiler', fecha: `${currentMonth}-01` }];
+        expect(finance.generateRecurringEntries(rec, legacy, currentMonth)).toHaveLength(0);
+    });
+});
+
+describe('listMonths()', () => {
+    it('devuelve el rango inclusivo cruzando de año', () => {
+        expect(finance.listMonths('2025-11', '2026-02')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02']);
+    });
+    it('un solo mes', () => {
+        expect(finance.listMonths('2026-05', '2026-05')).toEqual(['2026-05']);
+    });
+    it('vacío si desde es posterior a hasta', () => {
+        expect(finance.listMonths('2026-06', '2026-05')).toEqual([]);
+    });
+});
+
+// -------------------------------------------------------------------
 // generateRecurringEntries()
 // -------------------------------------------------------------------
 describe('generateRecurringEntries()', () => {
@@ -743,11 +785,12 @@ describe('generateRecurringEntries()', () => {
     });
 
     it('respeta fechaInicio', () => {
+        const startMonth = month < 12 ? `${year}-${String(month + 1).padStart(2, '0')}` : `${year + 1}-01`;
         const recurringNew = [
-            { id: 'r5', tipo: 'expense', monto: 50, categoria: 'Otro', descripcion: 'Nuevo', diaMes: 1, fechaInicio: '2026-12', activo: true }
+            { id: 'r5', tipo: 'expense', monto: 50, categoria: 'Otro', descripcion: 'Nuevo', diaMes: 1, fechaInicio: startMonth, activo: true }
         ];
         const result = finance.generateRecurringEntries(recurringNew, entries, currentMonth);
-        // fechaInicio 2026-12 > currentMonth -> no genera
+        // fechaInicio (mes siguiente) > currentMonth -> no genera
         expect(result).toHaveLength(0);
     });
 

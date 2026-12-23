@@ -127,13 +127,6 @@ async function encryptAndRecord(store, payload) {
     return envelopeRecord(store, env);
 }
 
-function idbRequest(req) {
-    return new Promise((resolve, reject) => {
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-}
-
 // --- Detección de soporte -------------------------------------------
 
 function isIDBAvailable() {
@@ -150,7 +143,7 @@ function openDB() {
     return new Promise((resolve, reject) => {
         const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-        request.onupgradeneeded = (event) => {
+        function handleUpgradeNeeded(event) {
             const db = event.target.result;
             if (!db.objectStoreNames.contains(STORE_NAME)) {
                 db.createObjectStore(STORE_NAME, { keyPath: 'id' });
@@ -173,7 +166,8 @@ function openDB() {
             if (!db.objectStoreNames.contains(CRYPTO_META_STORE)) {
                 db.createObjectStore(CRYPTO_META_STORE, { keyPath: 'id' });
             }
-        };
+        }
+        request.onupgradeneeded = handleUpgradeNeeded;
 
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -736,7 +730,7 @@ async function migrateLsKeysWhenIdbDown() {
     }
 }
 
-// --- Key material API (DB v7 cryptoMeta + espejo LS) -----------------------
+// --- API del material de clave (DB v7 cryptoMeta + espejo LS) -----------------------
 
 async function idbGetCryptoMeta() {
     if (!isIDBAvailable()) return null;
@@ -1317,6 +1311,7 @@ function isValidCryptoMeta(meta) {
         && meta.id === 'meta'
         && meta.v === 1
         && meta.alg === 'PBKDF2-SHA256'
+        // Fijo a propósito: es parte del formato de backup v1 (no sigue a crypto.js).
         && meta.iterations === 600000
         && isBase64(meta.salt, 16)
         && isBase64(meta.wrappedDek, 48)
@@ -1471,13 +1466,30 @@ async function importAll(bundle, passphrase) {
     return { ok: true, errors: [] };
 }
 
+// Comprueba la contraseña de un backup SIN tocar datos ni la sesión activa:
+// la clave candidata se descarta siempre y se restaura la anterior. Permite
+// reintentar una contraseña equivocada sin bloquear la app.
+async function verifyBackupPassphrase(bundle, passphrase) {
+    if (!validateBackupPackage(bundle)) return false;
+    const restorePreviousKey = fpCrypto.snapshot();
+    try {
+        await fpCrypto.init(passphrase, bundle.cryptoMeta);
+        await authenticateBackupPackage(bundle);
+        return true;
+    } catch {
+        return false;
+    } finally {
+        restorePreviousKey();
+    }
+}
+
 // --- Exportaciones ---------------------------------------------------------
 
 // Soporte tanto para Node.js (vitest) como navegador
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, isIDBAvailable, initKey, changePassphrase, hasEncryptionKey, wipeAll, migrateEncryption, migrateLsKeysWhenIdbDown, MigrationVerifyError, EncryptedStorageReadError, StorageReadError, rawGetAll, rawPut, rawClear, exportAll, importAll, MIGRATION_PLAN };
+    module.exports = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, isIDBAvailable, initKey, changePassphrase, hasEncryptionKey, wipeAll, migrateEncryption, migrateLsKeysWhenIdbDown, MigrationVerifyError, EncryptedStorageReadError, StorageReadError, rawGetAll, rawPut, rawClear, exportAll, importAll, verifyBackupPassphrase, MIGRATION_PLAN };
 }
 
 if (typeof window !== 'undefined') {
-    window.storage = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, initKey, changePassphrase, hasEncryptionKey, wipeAll, exportAll, importAll };
+    window.storage = { load, save, clear, loadBudgets, saveBudgets, loadRecurring, saveRecurring, loadCustomCategories, saveCustomCategories, loadAiSettings, saveAiSettings, loadCurrencySettings, saveCurrencySettings, clearCurrencySettings, initKey, changePassphrase, hasEncryptionKey, wipeAll, exportAll, importAll, verifyBackupPassphrase };
 }

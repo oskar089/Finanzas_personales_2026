@@ -86,3 +86,8 @@ td .form-control.form-control-sm {
 .backup-import-lock {
     z-index: 2090;
 }
+
+/* Pantallas de error fatal (reemplaza style inline para cumplir la CSP) */
+.overlay-fatal {
+    z-index: 2080;
+}

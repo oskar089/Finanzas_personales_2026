@@ -57,6 +57,7 @@ describe('secure backup UI orchestration', () => {
         storage = {
             exportAll: vi.fn().mockResolvedValue(VALID_BUNDLE),
             importAll: vi.fn().mockResolvedValue({ ok: true, errors: [] }),
+            verifyBackupPassphrase: vi.fn().mockResolvedValue(true),
         };
         toast = { showError: vi.fn(), showSuccess: vi.fn() };
         reload = vi.fn();
@@ -128,6 +129,23 @@ describe('secure backup UI orchestration', () => {
         expect(reload).toHaveBeenCalledOnce();
     });
 
+    it('keeps the app usable and the modal open when the backup passphrase is wrong', async () => {
+        await cloudSync.handlePickedFile(createFile());
+        document.getElementById('importPassphrase').value = 'wrong passphrase';
+        storage.verifyBackupPassphrase.mockResolvedValue(false);
+
+        const result = await document.getElementById('btnConfirmImport').onclick();
+
+        expect(result).toEqual({ ok: false });
+        expect(storage.verifyBackupPassphrase).toHaveBeenCalledWith(VALID_BUNDLE, 'wrong passphrase');
+        expect(storage.importAll).not.toHaveBeenCalled();
+        expect(modal.hide).not.toHaveBeenCalled();
+        expect(document.getElementById('backupImportLock').classList.contains('d-none')).toBe(true);
+        expect(document.getElementById('importError').textContent).toBe('Contraseña incorrecta o backup dañado. Probá de nuevo.');
+        expect(document.getElementById('importPassphrase').value).toBe('');
+        expect(reload).not.toHaveBeenCalled();
+    });
+
     it('does not start the import without a passphrase', async () => {
         await cloudSync.handlePickedFile(createFile());
 
@@ -144,6 +162,8 @@ describe('secure backup UI orchestration', () => {
         document.getElementById('importPassphrase').value = 'backup passphrase';
 
         const importPromise = document.getElementById('btnConfirmImport').onclick();
+        // La verificación de contraseña es asíncrona: esperar a que se bloquee la UI.
+        await vi.waitFor(() => expect(document.getElementById('writeControl').disabled).toBe(true));
 
         expect(document.getElementById('writeControl').disabled).toBe(true);
         expect(document.getElementById('backupImportLock')).not.toBeNull();

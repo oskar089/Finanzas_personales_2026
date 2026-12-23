@@ -201,6 +201,47 @@ describe('isValidHttpUrl()', () => {
     });
 });
 
+describe('isSecureProviderUrl()', () => {
+    it('accepts https for any host', () => {
+        expect(aiProviders.isSecureProviderUrl('https://api.openai.com')).toBe(true);
+        expect(aiProviders.isSecureProviderUrl('https://mi-servidor.example.com:8443/v1')).toBe(true);
+    });
+
+    it('accepts http only for loopback and private-network hosts', () => {
+        for (const url of [
+            'http://localhost:11434',
+            'http://127.0.0.1:11434',
+            'http://[::1]:11434',
+            'http://192.168.1.50:11434',
+            'http://10.0.0.7:11434',
+            'http://172.16.4.2:11434',
+            'http://172.31.255.1:11434',
+            'http://mi-pc.local:11434'
+        ]) {
+            expect(aiProviders.isSecureProviderUrl(url), url).toBe(true);
+        }
+    });
+
+    it('rejects http on public hosts (the API key would travel in clear text)', () => {
+        for (const url of [
+            'http://api.openai.com',
+            'http://example.com:11434',
+            'http://8.8.8.8',
+            'http://172.32.0.1',
+            'http://192.169.1.1',
+            'http://localhost.evil.com'
+        ]) {
+            expect(aiProviders.isSecureProviderUrl(url), url).toBe(false);
+        }
+    });
+
+    it('rejects malformed values and other protocols', () => {
+        expect(aiProviders.isSecureProviderUrl('')).toBe(false);
+        expect(aiProviders.isSecureProviderUrl('ftp://localhost')).toBe(false);
+        expect(aiProviders.isSecureProviderUrl('not a url')).toBe(false);
+    });
+});
+
 describe('openaiCompatibleFetch()', () => {
     it('POSTs to /v1/chat/completions with correct body for local', async () => {
         const fetchFn = mockFetch({

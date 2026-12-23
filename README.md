@@ -59,7 +59,7 @@ Double-click `start.bat`. It will:
 
 ```bash
 npm install
-npx serve .
+node server.js
 ```
 
 Then open `http://localhost:3000` in your browser.
@@ -103,7 +103,7 @@ npx playwright test   # E2E smoke (Chromium): setup de passphrase, alta de gasto
 - **Currency**: EUR base with `es-ES` formatting. Multi-currency is supported by converting EUR to any of the 8 display currencies (amounts are stored in EUR, converted only for display). See `CURRENCIES` in `src/finance.js`.
 - **Centralized categories** in `src/finance.js` (`EXPENSE_CATEGORIES` and `INCOME_CATEGORIES`). Custom categories can be added via the UI.
 - **Versioned storage key** (`finanzas:gastos:v1`). If the structure changes in the future, it can be migrated by reading `v1` and writing `v2` without breaking old data.
-- **Excel with BOM** so Excel recognizes accents and n without asking for encoding, and with neutralized fields against formula injection.
+- **Excel export** with text fields neutralized against formula injection.
 - **CDN with SRI** (`integrity` + `crossorigin`) so the browser verifies Bootstrap and Chart.js were not altered; SheetJS is vendored locally instead.
 - **Golden angle color palette** (137.5 degrees) for unlimited distinct chart colors without repetition.
 - **Service Worker**: network-first for local assets (always fresh), cache-first for CDN (fast + offline).

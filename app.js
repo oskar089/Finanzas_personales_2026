@@ -3,7 +3,7 @@
 // =====================================================================
 // Decisiones de diseño:
 // - Una sola fuente de verdad: el array `entries` en memoria.
-// - localStorage se sincroniza en cada cambio (alta, baja o modificación).
+// - Los datos se persisten cifrados (IndexedDB) en cada cambio, antes de pintarlos.
 // - La UI se re-renderiza completa desde el array, no por parche.
 // - Datos legacy sin `tipo` se tratan como 'expense' (backward compat).
 // - Las funciones puras viven en src/finance.js y se exponen via window.*.
@@ -21,7 +21,6 @@ let filterCategory = '';    // '' = todas
 let filterMonthFrom = '';     // '' = sin límite inferior, formato YYYY-MM
 let filterMonthTo = '';       // '' = sin límite superior, formato YYYY-MM
 let filterSearch = '';      // búsqueda en descripción/categoría
-let editingId = null;       // null = nuevo, string = editando
 let inlineEditingId = null; // null = sin edición inline, string = ID de la fila en edición
 let inlineEditField = null; // null = edición de fila completa, string = campo individual
 let searchDebounceTimer = null;
@@ -53,6 +52,15 @@ async function loadFromStorage() {
 // solo DESPUÉS de que el persist tuvo éxito — nunca se pinta lo no guardado.
 async function saveToStorage(next) {
     await storage.save(next);
+}
+
+// Serializa las mutaciones de movimientos: cada una calcula `next` desde el estado
+// vigente cuando le toca el turno, así dos acciones rápidas no se pisan.
+let writeQueue = Promise.resolve();
+function enqueueWrite(task) {
+    const run = writeQueue.then(task);
+    writeQueue = run.catch(() => {});
+    return run;
 }
 
 // --- Categorías personalizadas ------------------------------------
@@ -189,7 +197,6 @@ async function addCustomCategory() {
         createdAt: new Date().toISOString()
     }];
 
-    nameInput.value = '';
     try {
         await persistCustomCategories(next);
     } catch (err) {
@@ -197,6 +204,8 @@ async function addCustomCategory() {
         toast.showError('No se pudo guardar la categoría.');
         return;
     }
+    // Solo se limpia el campo si el guardado tuvo éxito.
+    nameInput.value = '';
     customCategories = next;
     renderManageCategoriesModal();
     refreshAfterCategoryChange();
@@ -281,7 +290,7 @@ function setupAiSettingsModal() {
     const btnToggleKey = document.getElementById('btnToggleApiKey');
     const privacyNotice = document.getElementById('aiPrivacyNotice');
 
-    const INVALID_BASE_URL_MESSAGE = 'La URL base no es válida (debe empezar con http:// o https://).';
+    const INVALID_BASE_URL_MESSAGE = 'La URL base no es válida (usá https://; http:// solo para localhost o la red local).';
 
     // Valores por defecto de cada proveedor
     const PROVIDER_DEFAULTS = Object.fromEntries(
@@ -343,6 +352,8 @@ function setupAiSettingsModal() {
         const isPassword = apiKeyInput.type === 'password';
         apiKeyInput.type = isPassword ? 'text' : 'password';
         btnToggleKey.textContent = isPassword ? '🙈' : '👁️';
+        btnToggleKey.setAttribute('aria-pressed', String(isPassword));
+        btnToggleKey.setAttribute('aria-label', isPassword ? 'Ocultar API key' : 'Mostrar API key');
     }
 
     btnToggleKey.addEventListener('click', handleBtnToggleKeyClick);
@@ -355,7 +366,7 @@ function setupAiSettingsModal() {
             apiKey: apiKeyInput.value.trim()
         };
 
-        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+        if (!aiProviders.isSecureProviderUrl(settings.baseUrl)) {
             modelListEl.innerHTML = `<small class="text-danger">${INVALID_BASE_URL_MESSAGE}</small>`;
             return;
         }
@@ -402,7 +413,7 @@ function setupAiSettingsModal() {
             model: modelInput.value.trim()
         };
 
-        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+        if (!aiProviders.isSecureProviderUrl(settings.baseUrl)) {
             statusEl.textContent = `✗ ${INVALID_BASE_URL_MESSAGE}`;
             statusEl.className = 'small text-danger';
             return;
@@ -440,7 +451,7 @@ function setupAiSettingsModal() {
             model: modelInput.value.trim()
         };
 
-        if (!aiProviders.isValidHttpUrl(settings.baseUrl)) {
+        if (!aiProviders.isSecureProviderUrl(settings.baseUrl)) {
             toast.showWarning(INVALID_BASE_URL_MESSAGE);
             return;
         }
@@ -661,7 +672,19 @@ async function cryptoGate() {
     return new Promise((resolve) => { gateResolve = resolve; });
 }
 
+let passphraseBusy = false; // evita doble submit (Enter + click) mientras corre initKey
+
 async function submitPassphrase() {
+    if (passphraseBusy) return;
+    passphraseBusy = true;
+    try {
+        await submitPassphraseInner();
+    } finally {
+        passphraseBusy = false;
+    }
+}
+
+async function submitPassphraseInner() {
     const errorEl = document.getElementById('passphraseError');
     errorEl.textContent = '';
     const isSetup = passphraseModeIsSetup;
@@ -888,6 +911,11 @@ async function autoCategorize() {
             .replace(/^["'*]+|["'*.]+$/g, '')    // saca comillas/asteriscos al inicio/fin
             .replace(/[.,;:!?]+$/, '');            // saca puntuación al final
 
+        if (!suggestion) {
+            toast.showWarning('La IA no devolvió una categoría.');
+            return;
+        }
+
         // Buscar coincidencia exacta (case insensitive)
         const allCats = getMergedCategories();
         const match = allCats.find(
@@ -909,7 +937,7 @@ async function autoCategorize() {
         }
     } catch (err) {
         const msg = err.name === 'AbortError'
-            ? `La IA tardó demasiado (30s). Verificá la conexión al proveedor.`
+            ? `La IA tardó demasiado. Verificá la conexión al proveedor.`
             : `No se pudo conectar con la IA. Verificá la configuración del proveedor.`;
         toast.showError(msg);
     } finally {
@@ -920,7 +948,7 @@ async function autoCategorize() {
 
 // --- Alta, edición y baja ---------------------------------------------------------
 
-async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha }) {
+async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, recurringId }) {
     const newEntry = {
         id: generateId(),
         tipo,
@@ -928,51 +956,38 @@ async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fec
         categoria,
         subcategoria: subcategoria || '',
         descripcion: descripcion.trim(),
-        fecha
+        fecha,
+        ...(recurringId ? { recurringId } : {})
     };
     // Persist-first: el array nuevo se persiste ANTES de elegirse en memoria.
-    const next = [...entries, newEntry];
-    try {
-        await saveToStorage(next);
-        entries = next;
-        render();
-        return true;
-    } catch (err) {
-        console.error('No se pudo guardar el movimiento.', err);
-        toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
-        return false;
-    }
-}
-
-async function updateEntry({ id, tipo, monto, categoria, subcategoria, descripcion, fecha }) {
-    const next = entries.map(e =>
-        e.id === id
-            ? { ...e, tipo, monto: parseAmount(monto), categoria, subcategoria: subcategoria || '', descripcion: descripcion.trim(), fecha }
-            : e
-    );
-    try {
-        await saveToStorage(next);
-        entries = next;
-        render();
-        return true;
-    } catch (err) {
-        console.error('No se pudo guardar el movimiento.', err);
-        toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
-        return false;
-    }
+    return enqueueWrite(async () => {
+        const next = [...entries, newEntry];
+        try {
+            await saveToStorage(next);
+            entries = next;
+            render();
+            return true;
+        } catch (err) {
+            console.error('No se pudo guardar el movimiento.', err);
+            toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+            return false;
+        }
+    });
 }
 
 async function deleteEntry(id) {
     if (!confirm('¿Borrar este movimiento?')) return;
-    const next = entries.filter(e => e.id !== id);
-    try {
-        await saveToStorage(next);
-        entries = next;
-        render();
-    } catch (err) {
-        console.error('No se pudo borrar el movimiento.', err);
-        toast.showError('No se pudo borrar el movimiento. Tu borrado NO se guardó.');
-    }
+    await enqueueWrite(async () => {
+        const next = entries.filter(e => e.id !== id);
+        try {
+            await saveToStorage(next);
+            entries = next;
+            render();
+        } catch (err) {
+            console.error('No se pudo borrar el movimiento.', err);
+            toast.showError('No se pudo borrar el movimiento. Tu borrado NO se guardó.');
+        }
+    });
 }
 
 // --- Filtros ------------------------------------------------------
@@ -997,42 +1012,6 @@ function renderCategories() {
     datalist.innerHTML = options;
     // El filtro de categoría arranca con la opción "Todas"
     filterSelect.innerHTML = '<option value="">Todas</option>' + options;
-}
-
-function enterEditMode(entry) {
-    editingId = entry.id;
-    document.getElementById('formTitle').textContent = 'Editar movimiento';
-    document.getElementById('btnSubmit').textContent = 'Actualizar';
-    document.getElementById('btnCancelEdit').classList.remove('d-none');
-
-    // Setear tipo radio
-    if (entry.tipo === 'income') {
-        document.getElementById('tipoIncome').checked = true;
-    } else if (entry.tipo === 'savings') {
-        document.getElementById('tipoAhorro').checked = true;
-    } else {
-        document.getElementById('tipoExpense').checked = true;
-    }
-
-    // Setear valores
-    document.getElementById('amount').value = entry.monto;
-    document.getElementById('category').value = entry.categoria;
-    document.getElementById('subcategory').value = entry.subcategoria || '';
-    document.getElementById('description').value = entry.descripcion;
-    document.getElementById('date').value = entry.fecha;
-
-    // Scroll al formulario
-    document.getElementById('expenseForm').scrollIntoView({ behavior: 'smooth' });
-}
-
-function cancelEdit() {
-    editingId = null;
-    document.getElementById('formTitle').textContent = 'Cargar movimiento';
-    document.getElementById('btnSubmit').textContent = 'Guardar';
-    document.getElementById('btnCancelEdit').classList.add('d-none');
-    document.getElementById('expenseForm').reset();
-    document.getElementById('date').value = todayISO();
-    document.getElementById('tipoExpense').checked = true;
 }
 
 // --- Edición inline en la tabla ------------------------------------
@@ -1076,26 +1055,27 @@ async function saveInlineEdit(entryId) {
         return;
     }
 
-    // Persist-first: la entry se actualiza en memoria solo si el save tiene éxito.
-    const next = entries.map(e =>
-        e.id === entryId
-            ? { ...e, fecha: result.fecha, tipo: result.tipo, categoria: result.categoria, subcategoria: result.subcategoria, descripcion: result.descripcion, monto: result.monto }
-            : e
-    );
-
     inlineEditingId = null;
     inlineEditField = null;
 
-    try {
-        await saveToStorage(next);
-        entries = next;
-        render();
-    } catch (err) {
-        // entries conserva la entry original; el re-render no pinta lo no guardado.
-        console.error('No se pudo guardar el movimiento.', err);
-        toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
-        render();
-    }
+    // Persist-first: la entry se actualiza en memoria solo si el save tiene éxito.
+    await enqueueWrite(async () => {
+        const next = entries.map(e =>
+            e.id === entryId
+                ? { ...e, fecha: result.fecha, tipo: result.tipo, categoria: result.categoria, subcategoria: result.subcategoria, descripcion: result.descripcion, monto: result.monto }
+                : e
+        );
+        try {
+            await saveToStorage(next);
+            entries = next;
+            render();
+        } catch (err) {
+            // entries conserva la entry original; el re-render no pinta lo no guardado.
+            console.error('No se pudo guardar el movimiento.', err);
+            toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+            render();
+        }
+    });
 }
 
 // Genera el HTML para una celda editable (input inline)
@@ -1120,23 +1100,23 @@ function renderEditableCell(entry, field, value) {
             sel: entry.tipo === val ? ' selected' : ''
         }));
         const opts = options.map(o => `<option value="${o.val}"${o.sel}>${o.label}</option>`).join('');
-        return `<select aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" data-field="${field}" data-entry-id="${entry.id}">${opts}</select>`;
+        return `<select aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" data-field="${field}" data-entry-id="${escapeHTML(String(entry.id))}">${opts}</select>`;
     }
 
     if (field === 'categoria') {
         const cats = getMergedCategories().map(c => `<option value="${escapeHTML(c)}">`).join('');
-        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" list="inlineCatList-${entry.id}" data-field="${field}" data-entry-id="${entry.id}"><datalist id="inlineCatList-${entry.id}">${cats}</datalist>`;
+        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" list="inlineCatList-${escapeHTML(String(entry.id))}" data-field="${field}" data-entry-id="${escapeHTML(String(entry.id))}"><datalist id="inlineCatList-${escapeHTML(String(entry.id))}">${cats}</datalist>`;
     }
 
     if (field === 'subcategoria') {
-        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" data-field="${field}" data-entry-id="${entry.id}">`;
+        return `<input type="text" aria-label="${ariaLabel}" class="${inputClass} inline-edit-${field}" value="${escapeHTML(value || '')}" data-field="${field}" data-entry-id="${escapeHTML(String(entry.id))}">`;
     }
 
     const inputType = field === 'fecha' ? 'date' : field === 'monto' ? 'number' : 'text';
     const stepAttr = field === 'monto' ? ' step="0.01" min="0"' : '';
     const maxlengthAttr = field === 'descripcion' ? ' maxlength="100"' : '';
     const inputTypeClass = field === 'monto' ? 'form-control form-control-sm text-end' : inputClass;
-    return `<input type="${inputType}" aria-label="${ariaLabel}" class="${inputTypeClass} inline-edit-${field}" value="${field === 'monto' ? entry.monto : escapeHTML(value || '')}"${stepAttr}${maxlengthAttr} data-field="${field}" data-entry-id="${entry.id}">`;
+    return `<input type="${inputType}" aria-label="${ariaLabel}" class="${inputTypeClass} inline-edit-${field}" value="${field === 'monto' ? escapeHTML(String(entry.monto)) : escapeHTML(value || '')}"${stepAttr}${maxlengthAttr} data-field="${field}" data-entry-id="${escapeHTML(String(entry.id))}">`;
 }
 
 // Inicia edición inline de una celda individual
@@ -1375,7 +1355,9 @@ function loadDarkMode() {
 
 function applyDarkMode(dark) {
     document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
-    document.getElementById('btnDarkMode').textContent = dark ? '☀️' : '🌙';
+    const btnDark = document.getElementById('btnDarkMode');
+    btnDark.textContent = dark ? '☀️' : '🌙';
+    btnDark.setAttribute('aria-pressed', String(dark));
     localStorage.setItem(DARK_MODE_KEY, dark ? 'dark' : 'light');
 }
 
@@ -1449,6 +1431,8 @@ async function renderRecommendations() {
     document.getElementById('recommendationsLoadingText').textContent =
         `Analizando tus finanzas con ${getActiveModelName()}...`;
     btn.disabled = true;
+    btnCancel.disabled = false;
+    btnCancel.textContent = '✋ Cancelar análisis';
     btnCancel.classList.remove('d-none');
     // La cancelación del usuario aborta la petición en vuelo (ver fetchWithTimeout).
     analyzeController = new AbortController();
@@ -1707,19 +1691,23 @@ function setupBudgetModal() {
     const formFields = document.getElementById('budgetFormFields');
     const saveBtn = document.getElementById('btnSaveBudgets');
 
-    // Llenar formulario con todas las categorías
-    const allCats = getMergedCategories();
-    formFields.innerHTML = allCats.map((cat, index) => {
-        const value = budgets[cat] || '';
-        return `
-        <div class="col-md-6">
-            <label class="form-label" for="budget-${index}">${escapeHTML(cat)}</label>
-            <div class="input-group">
-                <span class="input-group-text">€</span>
-                <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
-            </div>
-        </div>`;
-    }).join('');
+    // Llenar formulario con todas las categorías vigentes (se reconstruye al abrir
+    // el modal para reflejar categorías creadas o borradas y presupuestos actuales)
+    function fillBudgetForm() {
+        const allCats = getMergedCategories();
+        formFields.innerHTML = allCats.map((cat, index) => {
+            const value = budgets[cat] || '';
+            return `
+            <div class="col-md-6">
+                <label class="form-label" for="budget-${index}">${escapeHTML(cat)}</label>
+                <div class="input-group">
+                    <span class="input-group-text">€</span>
+                    <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
+                </div>
+            </div>`;
+        }).join('');
+    }
+    document.getElementById('budgetModal').addEventListener('show.bs.modal', fillBudgetForm);
 
     // Guardar
     async function saveBudgets() {
@@ -1758,14 +1746,54 @@ async function loadRecurring() {
 }
 
 // Verificar y generar recurrentes para el mes actual
+// Mes anterior a 'YYYY-MM' (marcador de "generado hasta" de un recurrente nuevo).
+function previousMonth(month) {
+    const [year, mon] = month.split('-').map(Number);
+    return mon > 1 ? `${year}-${String(mon - 1).padStart(2, '0')}` : `${year - 1}-12`;
+}
+
+// Genera los movimientos recurrentes pendientes. Cada recurrente guarda
+// `generadoHasta` (último mes ya procesado): así un mes sin abrir la app se
+// completa al volver, y una entry generada que el usuario borró o editó no se
+// vuelve a crear. Un recurrente sin marcador (creado antes de este cambio)
+// arranca desde el mes actual para no regenerar historial viejo.
 async function checkAndGenerateRecurring() {
     const now = new Date();
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const today = now.getDate();
+    let markersChanged = false;
 
-    const toCreate = generateRecurringEntries(recurring, entries, currentMonth);
+    const updated = [];
+    for (const r of recurring) {
+        let allSaved = true;
+        const from = r.generadoHasta ? listMonths(r.generadoHasta, currentMonth)[1] : currentMonth;
+        // generadoHasta === currentMonth => listMonths(...)[1] es undefined: nada pendiente.
+        if (from) {
+            if (r.activo) {
+                for (const month of listMonths(from, currentMonth)) {
+                    for (const entry of generateRecurringEntries([r], entries, month)) {
+                        if (!(await addEntry(entry))) allSaved = false;
+                    }
+                }
+            }
+            // Si el día del mes actual aún no llegó, ese mes queda pendiente.
+            // Si falló algún alta, el marcador no avanza: se reintenta al próximo arranque.
+            const processedUpTo = r.diaMes <= today ? currentMonth : previousMonth(currentMonth);
+            if (allSaved && processedUpTo !== r.generadoHasta) {
+                markersChanged = true;
+                updated.push({ ...r, generadoHasta: processedUpTo });
+                continue;
+            }
+        }
+        updated.push(r);
+    }
 
-    for (const entry of toCreate) {
-        await addEntry(entry);
+    if (!markersChanged) return;
+    try {
+        await storage.saveRecurring(updated);
+        recurring = updated;
+    } catch (err) {
+        console.error('No se pudo actualizar el estado de los recurrentes.', err);
     }
 }
 
@@ -1795,7 +1823,7 @@ function renderRecurring() {
                         <span class="badge ${activoBadge}">${activoText}</span>
                     </div>
                     <h6 class="mb-1">${escapeHTML(r.descripcion)}</h6>
-                    <small class="text-muted">${escapeHTML(r.categoria)} • Día ${r.diaMes} • ${fmt(r.monto)}</small>
+                    <small class="text-muted">${escapeHTML(r.categoria)} • Día ${escapeHTML(String(r.diaMes))} • ${fmt(r.monto)}</small>
                     <div class="btn-group btn-group-sm mt-2 w-100">
                         <button type="button" class="btn btn-outline-secondary toggle-recurring" data-id="${escapeHTML(r.id)}" data-activo="${r.activo}">
                             ${r.activo ? 'Pausar' : 'Activar'}
@@ -1857,7 +1885,8 @@ function setupRecurringModal() {
                 descripcion,
                 diaMes,
                 fechaInicio,
-                activo: true
+                activo: true,
+                generadoHasta: previousMonth(fechaInicio)
             };
 
             const next = [...recurring, newRecurring];
@@ -1958,7 +1987,13 @@ function exportXLSX() {
 
 // --- Importar desde Excel (XLSX) ------------------------------------
 
+const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // tope antes de parsear el .xlsx
+
 function importXLSX(file) {
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+        toast.showError('El archivo es demasiado grande (máximo 5 MB).');
+        return;
+    }
     if (typeof XLSX === 'undefined') {
         toast.showError('No se pudo cargar la librería de Excel. Recargá la página.');
         return;
@@ -2016,15 +2051,19 @@ function importXLSX(file) {
             if (!confirm(msg)) return;
 
             try {
-                await saveToStorage(incoming);
+                // El commit en memoria ocurre dentro del turno de la cola: ninguna
+                // otra mutación puede calcularse sobre `entries` previos a la importación.
+                await enqueueWrite(async () => {
+                    await saveToStorage(incoming);
+                    entries = incoming;
+                    render();
+                });
             } catch (err) {
                 // Persist-first: la importación no se commiteó; `entries` queda intacto.
                 console.error('No se pudo guardar la importación.', err);
                 toast.showError('No se pudo guardar la importación. Tus datos actuales quedan intactos.');
                 return;
             }
-            entries = incoming;
-            render();
             toast.showSuccess(`Importados ${incoming.length} movimientos correctamente.${skipNote}`);
         } catch (err) {
             toast.showError('Error al leer el archivo. Asegurate de que sea un .xlsx válido.');
@@ -2033,6 +2072,10 @@ function importXLSX(file) {
     }
 
     reader.onload = handleImportFileLoad;
+    function handleImportFileError() {
+        toast.showError('No se pudo leer el archivo seleccionado.');
+    }
+    reader.onerror = handleImportFileError;
     reader.readAsArrayBuffer(file);
 }
 
@@ -2056,12 +2099,15 @@ async function init() {
         // resumen, dashboard, budgets, recurrentes): al bloquear la clave ya
         // no se puede usar, así que no debe quedar NADA en pantalla ni en
         // memoria inspeccionable desde DevTools ni visible tras el backdrop.
+        if (analyzeController) analyzeController.abort();
         entries = [];
         budgets = {};
         recurring = [];
         customCategories = [];
         aiSettings = null;
-        editingId = null;
+        document.getElementById('aiApiKey').value = '';
+        document.getElementById('budgetFormFields').innerHTML = '';
+        document.getElementById('recommendationsList').innerHTML = '';
         render();
 
         // Re-prompt de unlock (DE4): recién tras desbloquear se recargan los
@@ -2099,7 +2145,7 @@ async function init() {
     setupAiSettingsModal();
     setupCurrencySettingsModal();
 
-    // Submit del formulario (alta o edición)
+    // Submit del formulario (alta)
     async function handleEntryFormSubmit(e) {
         e.preventDefault();
         const form = e.target;
@@ -2117,11 +2163,8 @@ async function init() {
         }
 
         // Solo se limpia el formulario si el guardado tuvo éxito: ante un fallo se conserva lo escrito.
-        const saved = editingId
-            ? await updateEntry({ id: editingId, tipo, monto, categoria, subcategoria, descripcion, fecha })
-            : await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha });
+        const saved = await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha });
         if (!saved) return;
-        if (editingId) cancelEdit();
 
         form.reset();
         document.getElementById('date').value = todayISO();
@@ -2129,9 +2172,6 @@ async function init() {
     }
 
     document.getElementById('expenseForm').addEventListener('submit', handleEntryFormSubmit);
-
-    // Cancelar edición
-    document.getElementById('btnCancelEdit').addEventListener('click', cancelEdit);
 
     // Auto-categorizar con IA
     document.getElementById('btnAutoCat').addEventListener('click', autoCategorize);
@@ -2453,4 +2493,10 @@ async function init() {
 }
 
 // Arranca cuando el DOM está listo
-document.addEventListener('DOMContentLoaded', init);
+function handleDomReady() {
+    init().catch(err => {
+        console.error('Error al iniciar la app.', err);
+        toast.showError('No se pudo iniciar la aplicación. Recargá la página.');
+    });
+}
+document.addEventListener('DOMContentLoaded', handleDomReady);

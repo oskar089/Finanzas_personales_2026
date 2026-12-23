@@ -382,23 +382,38 @@ function generateRecurringEntries(recurring, entries, month) {
             return [];
         }
 
-        // Verificar si ya existe entry para este recurrente en este mes
-        const targetDate = `${year}-${String(mon).padStart(2, '0')}-${String(r.diaMes).padStart(2, '0')}`;
-        const exists = entries.some(e =>
-            e.tipo === r.tipo &&
-            e.categoria === r.categoria &&
-            e.monto === r.monto &&
-            e.descripcion === r.descripcion &&
-            e.fecha === targetDate
-        );
+        // Verificar si ya existe entry para este recurrente en este mes.
+        // Una entry generada se reconoce por su recurringId (aunque el usuario la
+        // haya editado: monto, categoría o día). Las entries legacy, sin
+        // recurringId, se reconocen por tipo + categoría + descripción en el mes.
+        const monthPrefix = `${year}-${String(mon).padStart(2, '0')}`;
+        const targetDate = `${monthPrefix}-${String(r.diaMes).padStart(2, '0')}`;
+        const exists = entries.some(e => {
+            if (typeof e.fecha !== 'string' || !e.fecha.startsWith(monthPrefix)) return false;
+            if (e.recurringId) return e.recurringId === r.id;
+            return e.tipo === r.tipo && e.categoria === r.categoria && e.descripcion === r.descripcion;
+        });
 
         return exists ? [] : [{
+            recurringId: r.id,
             tipo: r.tipo,
             monto: r.monto,
             categoria: r.categoria,
             descripcion: r.descripcion,
             fecha: targetDate
         }];
+    });
+}
+
+// Lista los meses 'YYYY-MM' del rango inclusivo [from, to]; vacío si from > to.
+function listMonths(from, to) {
+    const [fromYear, fromMon] = from.split('-').map(Number);
+    const [toYear, toMon] = to.split('-').map(Number);
+    const count = Math.max(0, (toYear - fromYear) * 12 + (toMon - fromMon) + 1);
+    return Array.from({ length: count }, (_, i) => {
+        const index = fromMon - 1 + i;
+        const year = fromYear + Math.floor(index / 12);
+        return `${year}-${String((index % 12) + 1).padStart(2, '0')}`;
     });
 }
 
@@ -464,6 +479,7 @@ if (typeof module !== 'undefined' && module.exports) {
         calculateBudgetProgress,
         calculateMonthlyTrend,
         generateRecurringEntries,
+        listMonths,
         parseEntryFromRow,
         CURRENCIES,
         BASE_CURRENCY,
@@ -499,6 +515,7 @@ if (typeof window !== 'undefined') {
     window.calculateBudgetProgress = calculateBudgetProgress;
     window.calculateMonthlyTrend = calculateMonthlyTrend;
     window.generateRecurringEntries = generateRecurringEntries;
+    window.listMonths = listMonths;
     window.parseEntryFromRow = parseEntryFromRow;
     window.CURRENCIES = CURRENCIES;
     window.BASE_CURRENCY = BASE_CURRENCY;

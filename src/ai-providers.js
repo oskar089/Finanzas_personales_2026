@@ -307,6 +307,22 @@ function isValidHttpUrl(value) {
     }
 }
 
+// Pura: https siempre; http solo hacia loopback o red privada (Ollama local o en
+// la LAN). Evita mandar la API key en claro a un host público.
+function isSecureProviderUrl(value) {
+    if (!isValidHttpUrl(value)) return false;
+    const { protocol, hostname } = new URL(value);
+    if (protocol === 'https:') return true;
+
+    const host = hostname.replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host === '::1' || host.endsWith('.local')) return true;
+
+    const octets = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!octets) return false;
+    const [a, b] = [Number(octets[1]), Number(octets[2])];
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 // --- Exportaciones ------------------------------------------------------------
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -323,7 +339,8 @@ if (typeof module !== 'undefined' && module.exports) {
         claudeFetch,
         discoverModels,
         testConnection,
-        isValidHttpUrl
+        isValidHttpUrl,
+        isSecureProviderUrl
     };
 }
 
@@ -335,6 +352,7 @@ if (typeof window !== 'undefined') {
         chatCompletion,
         discoverModels,
         testConnection,
-        isValidHttpUrl
+        isValidHttpUrl,
+        isSecureProviderUrl
     };
 }
