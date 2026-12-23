@@ -1623,6 +1623,7 @@ function toggleDarkMode() {
     applyDarkMode(dark);
     // Re-render charts con nuevos colores
     renderCharts();
+    renderFamilyBudget();
 }
 
 // --- Render: Dashboard ----------------------------------------------
@@ -1947,20 +1948,49 @@ function setupBudgetModal() {
     const formFields = document.getElementById('budgetFormFields');
     const saveBtn = document.getElementById('btnSaveBudgets');
 
-    // Llenar formulario con todas las categorías vigentes (se reconstruye al abrir
-    // el modal para reflejar categorías creadas o borradas y presupuestos actuales)
-    function fillBudgetForm() {
-        const allCats = getMergedCategories();
-        formFields.innerHTML = allCats.map((cat, index) => {
-            const value = budgets[cat] || '';
-            return `
+    // Input del presupuesto de una categoría (el id budget-<índice> sigue el orden de getMergedCategories).
+    function renderBudgetInput(cat, index) {
+        const value = budgets[cat] || '';
+        return `
             <div class="col-md-6">
-                <label class="form-label" for="budget-${index}">${escapeHTML(cat)}</label>
+                <label class="form-label" for="budget-${index}">${categoryWithEmoji(cat, getCategoryTipo(cat, customCategories))}</label>
                 <div class="input-group">
                     <span class="input-group-text">€</span>
                     <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
                 </div>
             </div>`;
+    }
+
+    // Un fondo anual no lleva input: su ahorro se planifica con la cuota mensual del fondo.
+    function renderBudgetFundHint(fondo) {
+        return `
+            <div class="col-md-6">
+                <p class="small mb-0 fondo-detalle">${escapeHTML(fondo.emoji)} ${escapeHTML(fondo.nombre)}: se planifica con su cuota de ${fmt(calculateFundQuota(fondo.montoAnual))}/mes (pestaña Fondos anuales).</p>
+            </div>`;
+    }
+
+    // Llenar formulario con todas las categorías vigentes (se reconstruye al abrir
+    // el modal para reflejar categorías creadas o borradas y presupuestos actuales),
+    // agrupadas bajo Fijos / Variables / Ahorro / Ingresos.
+    function fillBudgetForm() {
+        const allCats = getMergedCategories();
+        const fondos = listFunds(customCategories);
+        const grupos = groupCategoriesForPlan(allCats, customCategories);
+        const secciones = [
+            { clave: 'fijo', titulo: '🏠 Fijos' },
+            { clave: 'variable', titulo: '🛒 Variables' },
+            { clave: 'ahorro', titulo: '🐷 Ahorro' },
+            { clave: 'ingresos', titulo: '💰 Ingresos' }
+        ];
+        formFields.innerHTML = secciones.map(({ clave, titulo }) => {
+            const campos = grupos[clave].map(cat => {
+                const fondo = fondos.find(f => f.nombre === cat);
+                return fondo ? renderBudgetFundHint(fondo) : renderBudgetInput(cat, allCats.indexOf(cat));
+            }).join('');
+            const vacio = '<p class="small text-muted mb-0">Sin categorías en este grupo (podés crearlas en 🏷️ Categorías).</p>';
+            return `
+            <div class="col-12"><h6 class="budget-group-title grupo-${clave} mb-0">${titulo}</h6></div>
+            ${campos || `<div class="col-12">${vacio}</div>`}`;
         }).join('');
     }
     document.getElementById('budgetModal').addEventListener('show.bs.modal', fillBudgetForm);
@@ -1968,11 +1998,15 @@ function setupBudgetModal() {
     // Guardar
     async function saveBudgets() {
         const inputs = [...document.querySelectorAll('.budget-input')];
-        const newBudgets = Object.fromEntries(
-            inputs
+        // Los fondos no tienen input: se conserva su presupuesto previo para no perderlo al guardar.
+        const nombresFondos = listFunds(customCategories).map(fondo => fondo.nombre);
+        const budgetsDeFondos = Object.entries(budgets).filter(([cat]) => nombresFondos.includes(cat));
+        const newBudgets = Object.fromEntries([
+            ...budgetsDeFondos,
+            ...inputs
                 .filter(input => input.value && parseAmount(input.value) > 0)
                 .map(input => [input.dataset.category, parseAmount(input.value)])
-        );
+        ]);
         try {
             await storage.saveBudgets(newBudgets);
             budgets = newBudgets;
@@ -2172,6 +2206,25 @@ function setupRecurringModal() {
 
 // --- Render principal ---------------------------------------------
 
+// Presupuesto familiar (src/family-budget-ui.js): recibe el estado en memoria y los helpers por argumento.
+function renderFamilyBudget() {
+    familyBudgetUI.render(
+        { entries, customCategories, budgets },
+        {
+            fmt,
+            Chart: window.Chart,
+            finance: {
+                GRUPOS, METODOS_PAGO, NOMBRES_MESES,
+                calculateFamilyMonth, calculateAnnualPlan, calculateFundStatus, calculateProgressPercent,
+                listFunds, getCategoryEmoji, validateEntry, escapeHTML, todayISO
+            },
+            addEntry,
+            showError: toast.showError,
+            showSuccess: toast.showSuccess
+        }
+    );
+}
+
 function render() {
     renderTable();
     renderSummary();
@@ -2180,6 +2233,7 @@ function render() {
     renderTrendChart();
     renderRecurring();
     renderCharts();
+    renderFamilyBudget();
 }
 
 // --- Exportar a Excel (XLSX) ----------------------------------------------
@@ -2376,6 +2430,8 @@ async function init() {
         document.getElementById('filterCategory').innerHTML = '<option value="">Todas</option>';
         document.getElementById('recommendationsList').innerHTML = '';
         render();
+        // Presupuesto familiar: sin montos ni nombres en pantalla y sin gráficos vivos.
+        familyBudgetUI.clear();
 
         // Re-prompt de unlock (DE4): recién tras desbloquear se recargan los
         // datos, replicando la carga del boot inicial.

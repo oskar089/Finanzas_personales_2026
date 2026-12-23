@@ -648,13 +648,34 @@ function calculatePlannedTotals(customCategories, budgets) {
     const fondos = listFunds(customCategories);
     const nombresFondos = new Set(fondos.map(fund => fund.nombre));
     const desdeBudgets = Object.keys(budgets || {}).reduce((acc, categoria) => {
-        if (nombresFondos.has(categoria)) return acc;
+        // Los presupuestos de ingreso no son gasto ni ahorro: no entran al plan por grupo.
+        if (nombresFondos.has(categoria) || getCategoryTipo(categoria, customCategories) === 'income') return acc;
         const monto = Number(budgets[categoria]);
         const grupo = getPlanGroup(categoria, customCategories);
         return isFinite(monto) ? { ...acc, [grupo]: acc[grupo] + monto } : acc;
     }, { fijo: 0, variable: 0, ahorro: 0 });
     const cuotasFondos = fondos.reduce((acc, fund) => acc + calculateFundQuota(fund.montoAnual), 0);
     return { ...desdeBudgets, ahorro: desdeBudgets.ahorro + cuotasFondos };
+}
+
+// Agrupa categorías para planificar (modal de presupuestos): 'ingresos' para las de ingreso;
+// el resto por grupo de plan (un fondo anual cuenta como ahorro). Conserva el orden recibido.
+function groupCategoriesForPlan(categorias, customCategories = []) {
+    return (categorias || []).reduce((acc, categoria) => {
+        const grupo = getCategoryTipo(categoria, customCategories) === 'income'
+            ? 'ingresos'
+            : getPlanGroup(categoria, customCategories);
+        return { ...acc, [grupo]: [...acc[grupo], categoria] };
+    }, { fijo: [], variable: [], ahorro: [], ingresos: [] });
+}
+
+// Porcentaje (0-100, redondeado) de lo real sobre lo planificado para barras de progreso;
+// 0 si no hay plan positivo o los valores no son válidos.
+function calculateProgressPercent(real, planificado) {
+    const actual = Number(real);
+    const plan = Number(planificado);
+    if (!isFinite(actual) || !isFinite(plan) || plan <= 0 || actual <= 0) return 0;
+    return Math.min(100, Math.round((actual / plan) * 100));
 }
 
 // Convierte un mapa { categoria: total } en lista ordenada por total desc (empate: por nombre).
@@ -854,7 +875,9 @@ if (typeof module !== 'undefined' && module.exports) {
         NOMBRES_MESES,
         calculateFundQuota,
         validateCustomCategory,
-        withCustomCategoryExtras
+        withCustomCategoryExtras,
+        groupCategoriesForPlan,
+        calculateProgressPercent
     };
 }
 
@@ -910,4 +933,6 @@ if (typeof window !== 'undefined') {
     window.calculateFundQuota = calculateFundQuota;
     window.validateCustomCategory = validateCustomCategory;
     window.withCustomCategoryExtras = withCustomCategoryExtras;
+    window.groupCategoriesForPlan = groupCategoriesForPlan;
+    window.calculateProgressPercent = calculateProgressPercent;
 }

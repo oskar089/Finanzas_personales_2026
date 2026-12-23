@@ -1798,3 +1798,76 @@ describe('calculateFundQuota() y NOMBRES_MESES', () => {
         expect(finance.NOMBRES_MESES[11]).toBe('Diciembre');
     });
 });
+
+// -------------------------------------------------------------------
+// Presupuesto familiar (T3): helpers de la vista
+// -------------------------------------------------------------------
+describe('calculateFamilyMonth() - presupuestos de categorías de ingreso', () => {
+    it('un presupuesto sobre una categoría de ingreso no suma al plan de gastos ni de ahorro', () => {
+        const customs = [{ nombre: 'Alquiler cobrado', tipo: 'income' }];
+        const budgets = { Sueldo: 3000, 'Alquiler cobrado': 500, Hogar: 900, Comida: 400 };
+        const r = finance.calculateFamilyMonth([], '2026-03', customs, budgets);
+        expect(r.planificado).toEqual({ fijo: 900, variable: 400, ahorro: 0 });
+    });
+
+    it('calculateAnnualPlan tampoco cuenta los presupuestos de ingreso en el plan anual', () => {
+        const r = finance.calculateAnnualPlan([], 2026, [], { Sueldo: 3000, Hogar: 100 });
+        expect(r.planAnual).toEqual({ fijo: 1200, variable: 0, ahorro: 0 });
+    });
+});
+
+describe('groupCategoriesForPlan()', () => {
+    const customs = [
+        { nombre: 'Cumpleaños familia', tipo: 'expense', grupo: 'ahorro', fondo: { montoAnual: 1200, mesPago: 12 } },
+        { nombre: 'Seguro auto', tipo: 'expense', grupo: 'fijo', fondo: { montoAnual: 600, mesPago: 6 } },
+        { nombre: 'Colchón', tipo: 'expense', grupo: 'ahorro' },
+        { nombre: 'Gimnasio', tipo: 'expense', grupo: 'fijo' },
+        { nombre: 'Alquiler cobrado', tipo: 'income' }
+    ];
+
+    it('agrupa en fijo, variable, ahorro e ingresos conservando el orden recibido', () => {
+        const categorias = ['Comida', 'Hogar', 'Sueldo', 'Gimnasio', 'Colchón', 'Cumpleaños familia', 'Alquiler cobrado', 'Servicios', 'E2E'];
+        expect(finance.groupCategoriesForPlan(categorias, customs)).toEqual({
+            fijo: ['Hogar', 'Gimnasio', 'Servicios'],
+            variable: ['Comida', 'E2E'],
+            ahorro: ['Colchón', 'Cumpleaños familia'],
+            ingresos: ['Sueldo', 'Alquiler cobrado']
+        });
+    });
+
+    it('una categoría con fondo anual va a ahorro aunque su grupo sea otro', () => {
+        expect(finance.groupCategoriesForPlan(['Seguro auto'], customs).ahorro).toEqual(['Seguro auto']);
+    });
+
+    it('sin categorías devuelve los cuatro grupos vacíos', () => {
+        expect(finance.groupCategoriesForPlan([])).toEqual({ fijo: [], variable: [], ahorro: [], ingresos: [] });
+        expect(finance.groupCategoriesForPlan(undefined)).toEqual({ fijo: [], variable: [], ahorro: [], ingresos: [] });
+    });
+
+    it('no muta argumentos', () => {
+        const categorias = ['Comida', 'Colchón'];
+        const copias = JSON.stringify([categorias, customs]);
+        finance.groupCategoriesForPlan(categorias, customs);
+        expect(JSON.stringify([categorias, customs])).toBe(copias);
+    });
+});
+
+describe('calculateProgressPercent()', () => {
+    it('porcentaje de lo real sobre lo planificado, redondeado', () => {
+        expect(finance.calculateProgressPercent(50, 200)).toBe(25);
+        expect(finance.calculateProgressPercent(1, 3)).toBe(33);
+        expect(finance.calculateProgressPercent(200, 200)).toBe(100);
+    });
+
+    it('tope 100 si lo real supera el plan', () => {
+        expect(finance.calculateProgressPercent(350, 200)).toBe(100);
+    });
+
+    it('sin plan, plan no positivo o valores inválidos da 0', () => {
+        expect(finance.calculateProgressPercent(100, 0)).toBe(0);
+        expect(finance.calculateProgressPercent(100, -5)).toBe(0);
+        expect(finance.calculateProgressPercent(NaN, 100)).toBe(0);
+        expect(finance.calculateProgressPercent(-20, 100)).toBe(0);
+        expect(finance.calculateProgressPercent(undefined, undefined)).toBe(0);
+    });
+});

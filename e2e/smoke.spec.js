@@ -257,3 +257,166 @@ test('categoría con fondo anual: se crea con emoji y grupo, persiste tras recar
 
     expect(errors, errors.join('\n')).toEqual([]);
 });
+
+// --- Presupuesto familiar (T3) ---------------------------------------
+
+// Primer uso: configura la contraseña y espera a que la app termine de bootear.
+async function setupPassphrase(page) {
+    await page.goto('/');
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+}
+
+// Recarga y desbloquea con la contraseña de los tests.
+async function reloadAndUnlock(page) {
+    await page.reload();
+    await page.locator('#unlockPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnUnlock').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+}
+
+// Alta de un movimiento con la fecha por defecto (hoy). tipoId: 'tipoExpense' | 'tipoAhorro' | 'tipoIncome'.
+async function addEntryToday(page, { tipoId, monto, categoria, descripcion }) {
+    await page.locator(`label[for="${tipoId}"]`).click();
+    await page.locator('#amount').fill(monto);
+    await page.locator('#category').fill(categoria);
+    await page.locator('#description').fill(descripcion);
+    await page.locator('#btnSubmit').click();
+    await expect(page.locator('#expensesTable')).toContainText(descripcion);
+}
+
+// Crea un fondo anual desde el atajo "Nuevo gasto anual" de la pestaña Fondos.
+async function createFundFromShortcut(page, { nombre, montoAnual, mes }) {
+    await page.locator('#familyTabFondos').click();
+    await page.getByRole('button', { name: '➕ Nuevo gasto anual' }).click();
+    const modal = page.locator('#categoriesModal');
+    await expect(modal).toBeVisible();
+    await modal.getByLabel('Nombre de la categoría').fill(nombre);
+    await modal.getByLabel('Es un gasto anual (fondo de ahorro)').check();
+    await modal.getByLabel('Monto anual').fill(montoAnual);
+    await modal.getByLabel('Mes de pago').selectOption({ label: mes });
+    await page.locator('#btnAddCustomCat').click();
+    await expect(page.locator('#customExpenseCats')).toContainText(nombre);
+    await modal.locator('.modal-footer .btn-secondary').click();
+    await expect(modal).toBeHidden();
+}
+
+test('presupuesto familiar mensual: separa fijos, variables y ahorro y usa el plan de budgets', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+    await setupPassphrase(page);
+
+    await addEntryToday(page, { tipoId: 'tipoExpense', monto: '900', categoria: 'Hogar', descripcion: 'Alquiler E2E' });
+    await addEntryToday(page, { tipoId: 'tipoExpense', monto: '150', categoria: 'Comida', descripcion: 'Super E2E' });
+    await addEntryToday(page, { tipoId: 'tipoAhorro', monto: '200', categoria: 'Ahorro', descripcion: 'Ahorro E2E' });
+
+    // La pestaña Mensual está activa con el mes actual
+    await expect(page.locator('#familyTabMensual')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#familyPaneMensual')).toBeVisible();
+    await expect(page.locator('#familyFijoReal')).toHaveText('€900,00');
+    await expect(page.locator('#familyVariableReal')).toHaveText('€150,00');
+    await expect(page.locator('#familyAhorroReal')).toHaveText('€200,00');
+    await expect(page.locator('#familyFijoList')).toContainText('🏠 Hogar');
+    await expect(page.locator('#familyVariableList')).toContainText('🍽️ Comida');
+    await expect(page.locator('#familyGastos')).toHaveText('€1050,00');
+    await expect(page.locator('#familyBalance')).toHaveText('-€1250,00');
+    await expect(page.locator('#familyPagoSinDefinir')).toHaveText('€1050,00');
+
+    // "Editar plan" abre el modal de presupuestos agrupado por Fijos / Variables / Ahorro / Ingresos
+    await page.locator('#btnFamilyEditPlan').click();
+    const modal = page.locator('#budgetModal');
+    await expect(modal).toBeVisible();
+    await expect(modal.locator('.budget-group-title')).toHaveText(['🏠 Fijos', '🛒 Variables', '🐷 Ahorro', '💰 Ingresos']);
+    await modal.getByLabel('🏠 Hogar').fill('950');
+    await page.locator('#btnSaveBudgets').click();
+    await expect(modal).toBeHidden();
+    await expect(page.locator('#familyFijoPlan')).toHaveText('€950,00');
+    // El guardado de siempre sigue alimentando "Presupuestos por categoría"
+    await expect(page.locator('#budgetsContainer')).toContainText('Hogar');
+    await expect(page.locator('#familyVariablePlan')).toHaveText('€0,00');
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('fondos anuales: "Apuntar ahorro" suma al fondo y persiste tras recargar', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+    await setupPassphrase(page);
+
+    // Sin fondos se ve el estado vacío con la explicación
+    await page.locator('#familyTabFondos').click();
+    await expect(page.locator('#familyFundsEmpty')).toBeVisible();
+    await expect(page.locator('#familyFundsEmpty')).toContainText('Todavía no tenés fondos anuales');
+
+    await createFundFromShortcut(page, { nombre: 'Seguro auto', montoAnual: '1200', mes: 'Diciembre' });
+    const fila = page.locator('#familyFundsBody tr[data-fund="Seguro auto"]');
+    await expect(page.locator('#familyFundsEmpty')).toBeHidden();
+    await expect(fila).toContainText('Diciembre');
+    await expect(fila).toContainText('€100,00');
+    await expect(fila.locator('.fund-ahorrado')).toHaveText('€0,00');
+
+    // Apuntar ahorro: crea un movimiento de ahorro con la categoría del fondo
+    await page.getByLabel('Fondo', { exact: true }).selectOption('Seguro auto');
+    await page.getByLabel('Monto a apartar').fill('300');
+    await page.getByLabel('Método de pago del ahorro').selectOption('banco');
+    await page.locator('#btnFamilyFundSave').click();
+    await expect(fila.locator('.fund-ahorrado')).toHaveText('€300,00');
+    await expect(fila.locator('.fund-saldo')).toHaveText('€300,00');
+    await expect(page.locator('#expensesTable')).toContainText('Ahorro para Seguro auto');
+    await expect(page.getByLabel('Monto a apartar')).toHaveValue('');
+
+    // Recarga + desbloqueo: el ahorro apuntado persiste
+    await reloadAndUnlock(page);
+    await page.locator('#familyTabFondos').click();
+    await expect(fila.locator('.fund-ahorrado')).toHaveText('€300,00');
+    await expect(fila.locator('.fund-saldo')).toHaveText('€300,00');
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('presupuesto familiar: cambiar de pestaña no genera errores de consola ni de CSP y bloquear limpia la sección', async ({ page }) => {
+    const errors = [];
+    page.on('console', msg => {
+        if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
+    });
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+    await setupPassphrase(page);
+
+    await addEntryToday(page, { tipoId: 'tipoIncome', monto: '2000', categoria: 'Sueldo', descripcion: 'Sueldo E2E' });
+    await addEntryToday(page, { tipoId: 'tipoExpense', monto: '80', categoria: 'Comida', descripcion: 'Super E2E' });
+    await createFundFromShortcut(page, { nombre: 'Cumpleaños familia', montoAnual: '600', mes: 'Junio' });
+    // Modo oscuro: los gráficos pastel se vuelven a crear con los colores del tema
+    await page.locator('#btnDarkMode').click();
+    await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'dark');
+
+    await page.locator('#familyTabAnual').click();
+    await expect(page.locator('#familyTabAnual')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#familyPaneAnual')).toBeVisible();
+    await expect(page.locator('#familyAnnualBody tr')).toHaveCount(12);
+    await expect(page.locator('#familyAnnualFoot')).toContainText('Plan anual');
+
+    await page.locator('#familyTabFondos').click();
+    await expect(page.locator('#familyPaneFondos')).toBeVisible();
+    await expect(page.locator('#familyFundsBody')).toContainText('Cumpleaños familia');
+
+    await page.locator('#familyTabMensual').click();
+    await expect(page.locator('#familyPaneMensual')).toBeVisible();
+    await expect(page.locator('#familyIngresos')).toHaveText('€2000,00');
+    await expect(page.locator('#familyChartGastos')).toBeVisible();
+    await expect(page.locator('#familyChartGastosEmpty')).toBeHidden();
+
+    // Bloquear: no queda ningún monto ni fondo pintado en la sección
+    await page.locator('#btnPassphrase').click();
+    await expect(page.locator('#passphraseUnlockFields')).toBeVisible();
+    await expect(page.locator('#familyIngresos')).toHaveText('');
+    await expect(page.locator('#familyFijoReal')).toHaveText('');
+    await expect(page.locator('#familyAnnualBody')).toBeEmpty();
+    await expect(page.locator('#familyFundsBody')).toBeEmpty();
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});

@@ -182,3 +182,141 @@ html[data-bs-theme="dark"] {
     color: var(--grupo-ahorro-color);
     font-weight: 600;
 }
+
+/* Presupuesto familiar: tarjetas, barras, pagos y pestañas en colores pastel */
+:root {
+    --family-fijo-bg: #e3efff;
+    --family-fijo-strong: #6fa3e8;
+    --family-variable-bg: #fff0e5;
+    --family-variable-strong: #ee9f6c;
+    --family-ahorro-bg: #e2f7ee;
+    --family-ahorro-strong: #5cc795;
+    --family-ingresos-bg: #f1eafd;
+    --family-ingresos-strong: #9f85dd;
+    --family-balance-bg: #fdf6e3;
+    --family-gastos-bg: #fde8ec;
+    --family-texto: #2f3a4a;
+    --family-negativo: #c2415d;
+    --family-excedido: #e98a9c;
+    --family-pago-sin-bg: #eceff3;
+    --family-pago-sin-color: #4a5260;
+}
+
+html[data-bs-theme="dark"] {
+    --family-fijo-bg: rgba(158, 197, 248, 0.16);
+    --family-fijo-strong: #9ec5f8;
+    --family-variable-bg: rgba(249, 198, 163, 0.16);
+    --family-variable-strong: #f9c6a3;
+    --family-ahorro-bg: rgba(168, 230, 201, 0.16);
+    --family-ahorro-strong: #a8e6c9;
+    --family-ingresos-bg: rgba(201, 182, 242, 0.16);
+    --family-ingresos-strong: #c9b6f2;
+    --family-balance-bg: rgba(248, 227, 161, 0.14);
+    --family-gastos-bg: rgba(245, 181, 200, 0.14);
+    --family-texto: #e6e9ef;
+    --family-negativo: #f5a3b5;
+    --family-excedido: #f5a3b5;
+    --family-pago-sin-bg: rgba(206, 212, 218, 0.16);
+    --family-pago-sin-color: #dee2e6;
+}
+
+.family-tabs .nav-link {
+    color: var(--family-texto);
+}
+
+.family-tabs .nav-link.active {
+    background-color: var(--family-ingresos-bg);
+    border-color: var(--family-ingresos-strong) var(--family-ingresos-strong) transparent;
+    font-weight: 600;
+}
+
+.family-stat,
+.family-group-card {
+    padding: 0.75rem 1rem;
+    border-radius: 0.75rem;
+    color: var(--family-texto);
+}
+
+.family-stat-ingresos { background-color: var(--family-ingresos-bg); }
+.family-stat-gastos { background-color: var(--family-gastos-bg); }
+.family-stat-ahorro { background-color: var(--family-ahorro-bg); }
+.family-stat-balance { background-color: var(--family-balance-bg); }
+
+.family-group-fijo { background-color: var(--family-fijo-bg); }
+.family-group-variable { background-color: var(--family-variable-bg); }
+.family-group-ahorro { background-color: var(--family-ahorro-bg); }
+
+.family-cat-list li + li {
+    margin-top: 0.15rem;
+}
+
+.progress-bar.family-bar-fijo { background-color: var(--family-fijo-strong); }
+.progress-bar.family-bar-variable { background-color: var(--family-variable-strong); }
+.progress-bar.family-bar-ahorro { background-color: var(--family-ahorro-strong); }
+.progress-bar.family-bar.family-bar-excedido { background-color: var(--family-excedido); }
+
+.family-negativo {
+    color: var(--family-negativo);
+}
+
+/* Reparto por método de pago: reutiliza los colores pastel del select de la tabla */
+.family-pago {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.family-pago-efectivo {
+    background-color: var(--pago-efectivo-bg);
+    color: var(--pago-efectivo-color);
+}
+
+.family-pago-banco {
+    background-color: var(--pago-banco-bg);
+    color: var(--pago-banco-color);
+}
+
+.family-pago-sin {
+    background-color: var(--family-pago-sin-bg);
+    color: var(--family-pago-sin-color);
+}
+
+.family-chart {
+    max-height: 260px;
+}
+
+.family-chart-wide {
+    height: 320px;
+    max-height: 320px;
+}
+
+.family-plan-row {
+    background-color: var(--family-ingresos-bg);
+}
+
+.family-fund-progress-cell {
+    min-width: 7rem;
+}
+
+.family-fund-form {
+    padding: 0.75rem;
+    border-radius: 0.75rem;
+    background-color: var(--family-ahorro-bg);
+}
+
+.family-empty {
+    border: 1px dashed var(--family-ahorro-strong);
+    border-radius: 0.75rem;
+    background-color: var(--family-ahorro-bg);
+}
+
+/* Modal de presupuestos: títulos de grupo (Fijos / Variables / Ahorro / Ingresos) */
+.budget-group-title {
+    padding: 0.35rem 0.6rem;
+    border-radius: 0.5rem;
+    font-weight: 600;
+}
+
+.budget-group-title.grupo-fijo { background-color: var(--family-fijo-bg); }
+.budget-group-title.grupo-variable { background-color: var(--family-variable-bg); }
+.budget-group-title.grupo-ahorro { background-color: var(--family-ahorro-bg); }
+.budget-group-title.grupo-ingresos { background-color: var(--family-ingresos-bg); }
