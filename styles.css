@@ -87,6 +87,37 @@ td .form-control.form-control-sm {
     z-index: 2090;
 }
 
+/* Método de pago: fondos pastel (verde suave = efectivo, azul suave = banco) */
+:root {
+    --pago-efectivo-bg: #d8f3dc;
+    --pago-efectivo-color: #1b4332;
+    --pago-banco-bg: #dbeafe;
+    --pago-banco-color: #1e3a8a;
+}
+
+html[data-bs-theme="dark"] {
+    --pago-efectivo-bg: rgba(116, 198, 157, 0.22);
+    --pago-efectivo-color: #b7e4c7;
+    --pago-banco-bg: rgba(147, 197, 253, 0.2);
+    --pago-banco-color: #bfdbfe;
+}
+
+.metodo-pago-select {
+    min-width: 8.5rem;
+}
+
+.form-select.metodo-pago-efectivo {
+    background-color: var(--pago-efectivo-bg);
+    color: var(--pago-efectivo-color);
+    border-color: var(--pago-efectivo-bg);
+}
+
+.form-select.metodo-pago-banco {
+    background-color: var(--pago-banco-bg);
+    color: var(--pago-banco-color);
+    border-color: var(--pago-banco-bg);
+}
+
 /* Pantallas de error fatal (reemplaza style inline para cumplir la CSP) */
 .overlay-fatal {
     z-index: 2080;

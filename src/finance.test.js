@@ -1239,6 +1239,32 @@ describe('normalizeMetodoPago()', () => {
 });
 
 // -------------------------------------------------------------------
+// parseMetodoPagoLabel() (S2/S4: columna "Método de pago" del Excel)
+// -------------------------------------------------------------------
+describe('parseMetodoPagoLabel()', () => {
+    it('convierte las etiquetas exportadas a su valor', () => {
+        expect(finance.parseMetodoPagoLabel('Efectivo')).toBe('efectivo');
+        expect(finance.parseMetodoPagoLabel('Banco')).toBe('banco');
+    });
+
+    it('ignora mayúsculas, tildes y espacios alrededor', () => {
+        expect(finance.parseMetodoPagoLabel('EFECTIVO')).toBe('efectivo');
+        expect(finance.parseMetodoPagoLabel('  banco  ')).toBe('banco');
+        expect(finance.parseMetodoPagoLabel('Éfectivo')).toBe('efectivo');
+        expect(finance.parseMetodoPagoLabel('BÁNCO')).toBe('banco');
+    });
+
+    it('vacío, desconocido o no-string => cadena vacía', () => {
+        expect(finance.parseMetodoPagoLabel('')).toBe('');
+        expect(finance.parseMetodoPagoLabel('   ')).toBe('');
+        expect(finance.parseMetodoPagoLabel('Tarjeta')).toBe('');
+        expect(finance.parseMetodoPagoLabel(undefined)).toBe('');
+        expect(finance.parseMetodoPagoLabel(null)).toBe('');
+        expect(finance.parseMetodoPagoLabel(42)).toBe('');
+    });
+});
+
+// -------------------------------------------------------------------
 // getCategoryEmoji() (S5)
 // -------------------------------------------------------------------
 describe('getCategoryEmoji()', () => {
@@ -1466,7 +1492,7 @@ describe('calculateFamilyMonth()', () => {
 
     it('separa fijo, variable y ahorro y calcula balance', () => {
         const r = finance.calculateFamilyMonth(entries, '2026-03', customs);
-        expect(r.month).toBe('2026-03');
+        expect(r.mes).toBe('2026-03');
         expect(r.ingresos).toBe(3000);
         expect(r.fijo).toBe(900);
         expect(r.variable).toBe(550);
@@ -1506,7 +1532,7 @@ describe('calculateFamilyMonth()', () => {
 
     it('mes sin movimientos devuelve todo en cero', () => {
         expect(finance.calculateFamilyMonth(entries, '2025-12')).toEqual({
-            month: '2025-12',
+            mes: '2025-12',
             ingresos: 0, fijo: 0, variable: 0, ahorro: 0, gastos: 0, balance: 0,
             porCategoria: { fijo: [], variable: [], ahorro: [] },
             porMetodo: { efectivo: 0, banco: 0, sinDefinir: 0 },
@@ -1550,21 +1576,21 @@ describe('calculateAnnualPlan()', () => {
 
     it('siempre devuelve los 12 meses del año, incluso vacíos', () => {
         const r = finance.calculateAnnualPlan([], 2026);
-        expect(r.year).toBe(2026);
-        expect(r.months.map(m => m.month)).toEqual([
+        expect(r.anio).toBe(2026);
+        expect(r.meses.map(m => m.mes)).toEqual([
             '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06',
             '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'
         ]);
-        r.months.forEach(m => {
-            expect(m).toEqual({ month: m.month, ingresos: 0, fijo: 0, variable: 0, ahorro: 0, balance: 0 });
+        r.meses.forEach(m => {
+            expect(m).toEqual({ mes: m.mes, ingresos: 0, fijo: 0, variable: 0, ahorro: 0, balance: 0 });
         });
     });
 
     it('calcula cada mes respetando las fronteras de año', () => {
         const r = finance.calculateAnnualPlan(entries, 2026, customs);
-        expect(r.months[0]).toEqual({ month: '2026-01', ingresos: 3000, fijo: 800, variable: 200, ahorro: 0, balance: 2000 });
-        expect(r.months[5]).toEqual({ month: '2026-06', ingresos: 0, fijo: 0, variable: 0, ahorro: 30, balance: -30 });
-        expect(r.months[11]).toEqual({ month: '2026-12', ingresos: 3000, fijo: 0, variable: 500, ahorro: 0, balance: 2500 });
+        expect(r.meses[0]).toEqual({ mes: '2026-01', ingresos: 3000, fijo: 800, variable: 200, ahorro: 0, balance: 2000 });
+        expect(r.meses[5]).toEqual({ mes: '2026-06', ingresos: 0, fijo: 0, variable: 0, ahorro: 30, balance: -30 });
+        expect(r.meses[11]).toEqual({ mes: '2026-12', ingresos: 3000, fijo: 0, variable: 500, ahorro: 0, balance: 2500 });
     });
 
     it('totales suman los 12 meses', () => {
@@ -1580,7 +1606,7 @@ describe('calculateAnnualPlan()', () => {
 
     it('acepta el año como string', () => {
         const r = finance.calculateAnnualPlan(entries, '2026', customs);
-        expect(r.months[0].month).toBe('2026-01');
+        expect(r.meses[0].mes).toBe('2026-01');
         expect(r.totales.ingresos).toBe(6000);
     });
 });
@@ -1592,5 +1618,41 @@ describe('calculateFamilyMonth() - presupuesto sobre una categoría que es fondo
         expect(r.planificado.ahorro).toBe(100);
         expect(r.planificado.fijo).toBe(0);
         expect(r.planificado.variable).toBe(0);
+    });
+});
+
+describe('getMetodoPagoLabel() y withMetodoPago()', () => {
+    it('getMetodoPagoLabel devuelve la etiqueta o vacío', () => {
+        expect(finance.getMetodoPagoLabel('efectivo')).toBe('Efectivo');
+        expect(finance.getMetodoPagoLabel('banco')).toBe('Banco');
+        expect(finance.getMetodoPagoLabel('tarjeta')).toBe('');
+        expect(finance.getMetodoPagoLabel(undefined)).toBe('');
+    });
+
+    it('withMetodoPago agrega el campo sin mutar la entry original', () => {
+        const entry = { id: 'a', monto: 5 };
+        const result = finance.withMetodoPago(entry, 'banco');
+        expect(result).toEqual({ id: 'a', monto: 5, metodoPago: 'banco' });
+        expect(entry).toEqual({ id: 'a', monto: 5 });
+    });
+
+    it("withMetodoPago con '' quita el campo existente", () => {
+        const result = finance.withMetodoPago({ id: 'a', metodoPago: 'efectivo' }, '');
+        expect(result).toEqual({ id: 'a' });
+        expect('metodoPago' in result).toBe(false);
+    });
+
+    it('TIPO_EMOJI es la única fuente de los iconos por tipo', () => {
+        expect(finance.TIPO_EMOJI).toEqual({ expense: '💸', income: '💰', savings: '🏦' });
+    });
+});
+
+describe('getCategoryTipo()', () => {
+    it('personalizada usa su tipo; si no, ingreso por defecto o gasto', () => {
+        const customs = [{ nombre: 'Mesada', tipo: 'income' }, { nombre: 'Gimnasio', tipo: 'expense' }];
+        expect(finance.getCategoryTipo('Mesada', customs)).toBe('income');
+        expect(finance.getCategoryTipo('Gimnasio', customs)).toBe('expense');
+        expect(finance.getCategoryTipo('Sueldo', customs)).toBe('income');
+        expect(finance.getCategoryTipo('Comida')).toBe('expense');
     });
 });

@@ -104,6 +104,13 @@
                         <label for="date" class="form-label">Fecha</label>
                         <input type="date" class="form-control" id="date" required>
                     </div>
+                    <div class="col-md-2">
+                        <label for="metodoPago" class="form-label">Método de pago</label>
+                        <select id="metodoPago" class="form-select">
+                            <option value="">Sin indicar</option>
+                            <!-- Efectivo y Banco se agregan desde JS (METODOS_PAGO) -->
+                        </select>
+                    </div>
                     <div class="col-12">
                         <button type="submit" class="btn btn-primary" id="btnSubmit">Guardar</button>
                         <button type="button" id="btnExportCSV" class="btn btn-outline-secondary">📊 Exportar Excel</button>
@@ -271,6 +278,7 @@
                                 <th>Categoría</th>
                                 <th>Descripción</th>
                                 <th class="text-end">Monto</th>
+                                <th>Pago</th>
                                 <th class="text-end">Acción</th>
                             </tr>
                         </thead>

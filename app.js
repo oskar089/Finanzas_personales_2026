@@ -738,12 +738,11 @@ const RESET_CONFIRM_WORD = 'BORRAR';
 
 // Etiquetas legibles de cada tipo de movimiento (la usan la exportación y la importación a Excel).
 const TIPO_LABELS = { expense: 'Gasto', income: 'Ingreso', savings: 'Ahorro' };
-const TIPO_ICONS = { expense: '💸', income: '💰', savings: '🏦' };
 
 // Texto del badge de un tipo (ícono + etiqueta); un tipo desconocido se muestra como gasto.
 function tipoBadgeText(tipo) {
     const key = TIPO_LABELS[tipo] ? tipo : 'expense';
-    return `${TIPO_ICONS[key]} ${TIPO_LABELS[key]}`;
+    return `${TIPO_EMOJI[key]} ${TIPO_LABELS[key]}`;
 }
 // Largo mínimo de la contraseña (el mismo que exige la capa criptográfica).
 const MIN_PASSPHRASE_LENGTH = 8;
@@ -948,7 +947,9 @@ async function autoCategorize() {
 
 // --- Alta, edición y baja ---------------------------------------------------------
 
-async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, recurringId }) {
+async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, recurringId, metodoPago }) {
+    // El método de pago es opcional: solo se guarda si es 'efectivo' o 'banco'.
+    const metodo = normalizeMetodoPago(metodoPago);
     const newEntry = {
         id: generateId(),
         tipo,
@@ -957,7 +958,8 @@ async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fec
         subcategoria: subcategoria || '',
         descripcion: descripcion.trim(),
         fecha,
-        ...(recurringId ? { recurringId } : {})
+        ...(recurringId ? { recurringId } : {}),
+        ...(metodo ? { metodoPago: metodo } : {})
     };
     // Persist-first: el array nuevo se persiste ANTES de elegirse en memoria.
     return enqueueWrite(async () => {
@@ -990,6 +992,42 @@ async function deleteEntry(id) {
     });
 }
 
+// --- Método de pago -------------------------------------------------
+
+// Opciones del select de método de pago ("Sin indicar" + METODOS_PAGO), con la elegida marcada.
+function renderMetodoPagoOptions(selected) {
+    const actual = normalizeMetodoPago(selected);
+    const sinIndicar = `<option value=""${actual ? '' : ' selected'}>Sin indicar</option>`;
+    return sinIndicar + METODOS_PAGO.map(m =>
+        `<option value="${escapeHTML(m.value)}"${m.value === actual ? ' selected' : ''}>${escapeHTML(m.emoji)} ${escapeHTML(m.label)}</option>`
+    ).join('');
+}
+
+// Guarda al instante el método de pago elegido en la tabla (persist-first, como el resto).
+async function saveEntryMetodoPago(entryId, metodoPago) {
+    const metodo = normalizeMetodoPago(metodoPago);
+    await enqueueWrite(async () => {
+        const next = entries.map(e => (e.id === entryId ? withMetodoPago(e, metodo) : e));
+        try {
+            await saveToStorage(next);
+            entries = next;
+            render();
+        } catch (err) {
+            // entries conserva el valor previo; el re-render devuelve el select a lo guardado.
+            console.error('No se pudo guardar el método de pago.', err);
+            toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+            render();
+        }
+    });
+}
+
+// --- Emoji por categoría --------------------------------------------
+
+// Texto visible de una categoría con su emoji delante (ya escapado para HTML).
+function categoryWithEmoji(categoria, tipo) {
+    return `${escapeHTML(getCategoryEmoji(categoria, tipo, customCategories))} ${escapeHTML(categoria)}`;
+}
+
 // --- Filtros ------------------------------------------------------
 
 function getFilteredEntries() {
@@ -1008,7 +1046,8 @@ function renderCategories() {
     const datalist = document.getElementById('categoryList');
     const filterSelect = document.getElementById('filterCategory');
     const cats = getMergedCategories();
-    const options = cats.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join('');
+    // El value queda con el nombre plano (filtros y storage no cambian); el texto lleva el emoji.
+    const options = cats.map(c => `<option value="${escapeHTML(c)}">${categoryWithEmoji(c, getCategoryTipo(c, customCategories))}</option>`).join('');
     datalist.innerHTML = options;
     // El filtro de categoría arranca con la opción "Todas"
     filterSelect.innerHTML = '<option value="">Todas</option>' + options;
@@ -1177,13 +1216,14 @@ function renderTable() {
         const isRowEdit = isInlineEditing && inlineEditField === null;
 
         // Badge de presupuesto para gastos
-        let catBadge = `<span class="badge bg-secondary">${escapeHTML(e.categoria)}</span>`;
+        const catText = categoryWithEmoji(e.categoria, e.tipo);
+        let catBadge = `<span class="badge bg-secondary">${catText}</span>`;
         if (!isIncome && budgetMap[e.categoria]) {
             const bp = budgetMap[e.categoria];
             let badgeCls = 'bg-success';
             if (bp.estado === 'advertencia') badgeCls = 'bg-warning text-dark';
             else if (bp.estado === 'excedido') badgeCls = 'bg-danger';
-            catBadge = `<span class="badge ${badgeCls}" title="${bp.porcentaje}% usado">${escapeHTML(e.categoria)}</span>`;
+            catBadge = `<span class="badge ${badgeCls}" title="${bp.porcentaje}% usado">${catText}</span>`;
         }
 
         // Subcategoría badge
@@ -1222,6 +1262,11 @@ function renderTable() {
         // Clases para celdas en modo edición inline
         const editCls = isInlineEditing ? ' inline-editing' : '';
 
+        // Celda de método de pago: select que guarda al cambiar, con fondo pastel según el método
+        const metodo = normalizeMetodoPago(e.metodoPago);
+        const metodoCls = metodo ? ` metodo-pago-${metodo}` : '';
+        const pagoCell = `<select class="form-select form-select-sm metodo-pago-select${metodoCls}" data-entry-id="${escapeHTML(e.id)}" aria-label="Método de pago de ${escapeHTML(e.descripcion || e.categoria || e.fecha)}">${renderMetodoPagoOptions(metodo)}</select>`;
+
         return `
         <tr data-entry-id="${escapeHTML(e.id)}">
             <td class="${isInlineEditing ? 'inline-editing' : ''}">${fechaCell}</td>
@@ -1229,6 +1274,7 @@ function renderTable() {
             <td>${catCell}${subCell ? ' ' + subCell : ''}</td>
             <td>${descCell}</td>
             <td class="text-end ${montoClass}${editCls}">${montoCell}</td>
+            <td>${pagoCell}</td>
             <td class="text-end">
                 <button class="btn btn-sm btn-outline-primary me-1" data-id="${escapeHTML(e.id)}" data-action="edit" aria-label="Editar movimiento">
                     ✏️
@@ -1953,7 +1999,9 @@ function exportXLSX() {
         'Categoría': sanitize(e.categoria),
         'Subcategoría': sanitize(e.subcategoria || ''),
         'Descripción': sanitize(e.descripcion),
-        'Monto': Number(e.monto)
+        'Monto': Number(e.monto),
+        // Columna nueva al final: los Excel viejos (sin ella) se siguen importando igual.
+        'Método de pago': getMetodoPagoLabel(e.metodoPago)
     }));
 
     // Agregar fila de totales
@@ -1964,7 +2012,8 @@ function exportXLSX() {
         'Categoría': 'TOTALES',
         'Subcategoría': '',
         'Descripción': `Ingresos: ${formatAmount(totals.totalIncome, { currency: 'EUR' })} | Gastos: ${formatAmount(totals.totalExpenses, { currency: 'EUR' })} | Ahorros: ${formatAmount(totals.totalSavings, { currency: 'EUR' })}`,
-        'Monto': totals.balance
+        'Monto': totals.balance,
+        'Método de pago': ''
     };
 
     const ws = XLSX.utils.json_to_sheet([...rows, {}, totalsRow]);
@@ -1976,7 +2025,8 @@ function exportXLSX() {
         { wch: 18 },  // Categoría
         { wch: 18 },  // Subcategoría
         { wch: 30 },  // Descripción
-        { wch: 14 }   // Monto
+        { wch: 14 },  // Monto
+        { wch: 14 }   // Método de pago
     ];
 
     const wb = XLSX.utils.book_new();
@@ -2022,15 +2072,20 @@ function importXLSX(file) {
             const candidates = rows
                 // Saltar filas vacías o de totales
                 .filter(row => row.Fecha || row.Tipo)
-                .map(row => ({
-                    id: generateId(),
-                    fecha: String(row.Fecha || ''),
-                    tipo: tipoMap[row.Tipo] || row.Tipo || 'expense',
-                    categoria: String(row['Categoría'] || row.Categoria || ''),
-                    subcategoria: String(row['Subcategoría'] || row.Subcategoria || ''),
-                    descripcion: String(row['Descripción'] || row.Descripcion || ''),
-                    monto: parseAmount(row.Monto || row.monto || 0)
-                }));
+                .map(row => {
+                    // Columna opcional: si no existe (Excel viejo) la entry queda igual que antes.
+                    const metodo = parseMetodoPagoLabel(row['Método de pago'] || row['Metodo de pago']);
+                    return {
+                        id: generateId(),
+                        fecha: String(row.Fecha || ''),
+                        tipo: tipoMap[row.Tipo] || row.Tipo || 'expense',
+                        categoria: String(row['Categoría'] || row.Categoria || ''),
+                        subcategoria: String(row['Subcategoría'] || row.Subcategoria || ''),
+                        descripcion: String(row['Descripción'] || row.Descripcion || ''),
+                        monto: parseAmount(row.Monto || row.monto || 0),
+                        ...(metodo ? { metodoPago: metodo } : {})
+                    };
+                });
 
             const incoming = candidates.filter(normalized => validateEntry({
                 tipo: normalized.tipo,
@@ -2107,6 +2162,8 @@ async function init() {
         aiSettings = null;
         document.getElementById('aiApiKey').value = '';
         document.getElementById('budgetFormFields').innerHTML = '';
+        document.getElementById('categoryList').innerHTML = '';
+        document.getElementById('filterCategory').innerHTML = '<option value="">Todas</option>';
         document.getElementById('recommendationsList').innerHTML = '';
         render();
 
@@ -2132,6 +2189,9 @@ async function init() {
     // Cargar categorías en los <select>
     renderCategories();
 
+    // Opciones del select de método de pago del formulario (desde METODOS_PAGO)
+    document.getElementById('metodoPago').innerHTML = renderMetodoPagoOptions('');
+
     // Modo oscuro inicial
     applyDarkMode(loadDarkMode());
 
@@ -2155,6 +2215,7 @@ async function init() {
         const subcategoria = document.getElementById('subcategory').value;
         const descripcion = document.getElementById('description').value;
         const fecha = document.getElementById('date').value;
+        const metodoPago = document.getElementById('metodoPago').value;
 
         const errors = validateEntry({ tipo, monto, categoria, descripcion, fecha });
         if (errors.length > 0) {
@@ -2163,11 +2224,12 @@ async function init() {
         }
 
         // Solo se limpia el formulario si el guardado tuvo éxito: ante un fallo se conserva lo escrito.
-        const saved = await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha });
+        const saved = await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, metodoPago });
         if (!saved) return;
 
         form.reset();
         document.getElementById('date').value = todayISO();
+        document.getElementById('metodoPago').value = '';
         document.getElementById('tipoExpense').checked = true;
     }
 
@@ -2336,7 +2398,7 @@ async function init() {
 
         // Determinar qué campo se hizo doble clic
         const cellIndex = Array.from(tr.children).indexOf(td);
-        // Índices: 0=fecha, 1=tipo, 2=categoría, 3=descripción, 4=monto, 5=acción
+        // Índices: 0=fecha, 1=tipo, 2=categoría, 3=descripción, 4=monto, 5=pago (select propio), 6=acción
         const fieldMap = { 0: 'fecha', 1: 'tipo', 2: 'categoria', 3: 'descripcion', 4: 'monto' };
         const field = fieldMap[cellIndex];
 
@@ -2414,6 +2476,15 @@ async function init() {
     }
 
     document.getElementById('expensesTable').addEventListener('change', handleExpensesTableChange);
+
+    // Guardar al instante el método de pago elegido en una fila
+    function handleMetodoPagoSelectChange(e) {
+        const select = e.target.closest('.metodo-pago-select');
+        if (!select) return;
+        saveEntryMetodoPago(select.dataset.entryId, select.value);
+    }
+
+    document.getElementById('expensesTable').addEventListener('change', handleMetodoPagoSelectChange);
 
     // Modo oscuro
     document.getElementById('btnDarkMode').addEventListener('click', toggleDarkMode);

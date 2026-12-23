@@ -469,6 +469,15 @@ function normalizeMetodoPago(value) {
     return METODOS_PAGO.some(metodo => metodo.value === value) ? value : '';
 }
 
+// Convierte la etiqueta de método de pago de un Excel ('Efectivo', 'BANCO', ...)
+// a su valor; ignora mayúsculas, tildes y espacios. Desconocido o vacío => ''.
+function parseMetodoPagoLabel(label) {
+    if (typeof label !== 'string') return '';
+    const clave = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const metodo = METODOS_PAGO.find(m => m.label.toLowerCase() === clave || m.value === clave);
+    return normalizeMetodoPago(metodo ? metodo.value : '');
+}
+
 // Busca una categoría personalizada por nombre exacto (o undefined).
 function findCustomCategory(categoria, customCategories) {
     return (customCategories || []).find(custom => custom && custom.nombre === categoria);
@@ -480,7 +489,7 @@ function roundMoney(amount) {
 }
 
 // Suma los montos de los movimientos de un tipo y una categoría dados.
-function sumByTipoAndCategoria(entries, tipo, categoria) {
+function sumByTypeAndCategory(entries, tipo, categoria) {
     return (entries || [])
         .filter(e => e.tipo === tipo && e.categoria === categoria)
         .reduce((acc, e) => acc + Number(e.monto), 0);
@@ -528,7 +537,7 @@ function listFunds(customCategories) {
 }
 
 // Grupo de un presupuesto al planificar: una categoría con fondo anual cuenta como ahorro.
-function getPlanGrupo(categoria, customCategories) {
+function getPlanGroup(categoria, customCategories) {
     const custom = findCustomCategory(categoria, customCategories);
     if (hasValidFund(custom)) return 'ahorro';
     return getCategoryGrupo(categoria, 'expense', customCategories);
@@ -539,8 +548,8 @@ function getPlanGrupo(categoria, customCategories) {
 function calculateFundStatus(fund, entries, todayDate = new Date()) {
     const montoAnual = Number(fund.montoAnual) || 0;
     const mesPago = Number(fund.mesPago);
-    const ahorrado = sumByTipoAndCategoria(entries, 'savings', fund.nombre);
-    const pagado = sumByTipoAndCategoria(entries, 'expense', fund.nombre);
+    const ahorrado = sumByTypeAndCategory(entries, 'savings', fund.nombre);
+    const pagado = sumByTypeAndCategory(entries, 'expense', fund.nombre);
     const saldo = ahorrado - pagado;
     const faltante = Math.max(0, montoAnual - saldo);
     const porcentaje = montoAnual > 0
@@ -568,14 +577,14 @@ function calculateFundStatus(fund, entries, todayDate = new Date()) {
 }
 
 // Plan mensual por grupo: budgets agrupados + la cuota mensual de cada fondo en ahorro.
-function calculatePlanificado(customCategories, budgets) {
+function calculatePlannedTotals(customCategories, budgets) {
     // Si una categoría es un fondo anual, su cuota mensual reemplaza al budget
     // (evita contar dos veces el mismo ahorro).
     const nombresFondos = new Set(listFunds(customCategories).map(fund => fund.nombre));
     const desdeBudgets = Object.keys(budgets || {}).reduce((acc, categoria) => {
         if (nombresFondos.has(categoria)) return acc;
         const monto = Number(budgets[categoria]);
-        const grupo = getPlanGrupo(categoria, customCategories);
+        const grupo = getPlanGroup(categoria, customCategories);
         return isFinite(monto) ? { ...acc, [grupo]: acc[grupo] + monto } : acc;
     }, { fijo: 0, variable: 0, ahorro: 0 });
     const cuotasFondos = listFunds(customCategories)
@@ -588,6 +597,13 @@ function toSortedCategoryList(totals) {
     return Object.keys(totals)
         .map(categoria => ({ categoria, total: totals[categoria] }))
         .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria));
+}
+
+// Tipo de una categoría para elegir su emoji: personalizada -> ingreso por defecto -> gasto.
+function getCategoryTipo(nombre, customCategories = []) {
+    const custom = (customCategories || []).find(c => c.nombre === nombre);
+    if (custom) return custom.tipo;
+    return INCOME_CATEGORIES.includes(nombre) ? 'income' : 'expense';
 }
 
 // Resumen del mes 'YYYY-MM': ingresos, fijo, variable y ahorro por separado,
@@ -622,7 +638,7 @@ function calculateFamilyMonth(entries, month, customCategories = [], budgets = {
     const { fijo, variable, ahorro } = resumen.totales;
     const gastos = fijo + variable;
     return {
-        month,
+        mes: month,
         ingresos: resumen.ingresos,
         fijo,
         variable,
@@ -635,7 +651,7 @@ function calculateFamilyMonth(entries, month, customCategories = [], budgets = {
             ahorro: toSortedCategoryList(resumen.categorias.ahorro)
         },
         porMetodo: resumen.porMetodo,
-        planificado: calculatePlanificado(customCategories, budgets)
+        planificado: calculatePlannedTotals(customCategories, budgets)
     };
 }
 
@@ -644,7 +660,7 @@ function calculateAnnualPlan(entries, year, customCategories = [], budgets = {})
     const months = listMonths(`${year}-01`, `${year}-12`).map(month => {
         const resumen = calculateFamilyMonth(entries, month, customCategories, {});
         return {
-            month,
+            mes: month,
             ingresos: resumen.ingresos,
             fijo: resumen.fijo,
             variable: resumen.variable,
@@ -659,10 +675,10 @@ function calculateAnnualPlan(entries, year, customCategories = [], budgets = {})
         ahorro: acc.ahorro + m.ahorro,
         balance: acc.balance + m.balance
     }), { ingresos: 0, fijo: 0, variable: 0, ahorro: 0, balance: 0 });
-    const planificado = calculatePlanificado(customCategories, budgets);
+    const planificado = calculatePlannedTotals(customCategories, budgets);
     return {
-        year: Number(year),
-        months,
+        anio: Number(year),
+        meses: months,
         totales,
         planAnual: {
             fijo: planificado.fijo * 12,
@@ -670,6 +686,18 @@ function calculateAnnualPlan(entries, year, customCategories = [], budgets = {})
             ahorro: planificado.ahorro * 12
         }
     };
+}
+
+// Etiqueta legible de un método de pago ('' si no está indicado); la usa la exportación a Excel.
+function getMetodoPagoLabel(metodoPago) {
+    const metodo = METODOS_PAGO.find(m => m.value === normalizeMetodoPago(metodoPago));
+    return metodo ? metodo.label : '';
+}
+
+// Copia de la entry con el método de pago indicado; con '' se quita el campo (no se guarda vacío).
+function withMetodoPago(entry, metodoPago) {
+    const sinMetodo = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== 'metodoPago'));
+    return metodoPago ? { ...sinMetodo, metodoPago } : sinMetodo;
 }
 
 // --- Inline editing: parseo de datos desde inputs de fila -----------
@@ -747,6 +775,11 @@ if (typeof module !== 'undefined' && module.exports) {
         METODOS_PAGO,
         CATEGORY_META,
         normalizeMetodoPago,
+        parseMetodoPagoLabel,
+        getMetodoPagoLabel,
+        getCategoryTipo,
+        withMetodoPago,
+        TIPO_EMOJI,
         getCategoryEmoji,
         getCategoryGrupo,
         listFunds,
@@ -793,6 +826,11 @@ if (typeof window !== 'undefined') {
     window.METODOS_PAGO = METODOS_PAGO;
     window.CATEGORY_META = CATEGORY_META;
     window.normalizeMetodoPago = normalizeMetodoPago;
+    window.parseMetodoPagoLabel = parseMetodoPagoLabel;
+    window.getMetodoPagoLabel = getMetodoPagoLabel;
+    window.getCategoryTipo = getCategoryTipo;
+    window.withMetodoPago = withMetodoPago;
+    window.TIPO_EMOJI = TIPO_EMOJI;
     window.getCategoryEmoji = getCategoryEmoji;
     window.getCategoryGrupo = getCategoryGrupo;
     window.listFunds = listFunds;

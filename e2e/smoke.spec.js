@@ -158,3 +158,45 @@ test('ajustes de IA: defaults por proveedor y rechazo de URL base inválida', as
 
     expect(errors, errors.join('\n')).toEqual([]);
 });
+
+test('método de pago: se elige en el alta, se cambia en la fila y persiste tras recargar', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+
+    await page.goto('/');
+    await expect(page.locator('#newPassphrase')).toBeFocused();
+    await page.locator('#newPassphrase').fill(PASSPHRASE);
+    await page.locator('#confirmPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnSetPassphrase').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.locator('#date')).not.toHaveValue('');
+
+    // Alta de un gasto eligiendo "Banco" en el select del formulario (label asociado)
+    await page.locator('#amount').fill('80');
+    await page.locator('#category').fill('Comida');
+    await page.locator('#description').fill('Pago E2E');
+    await page.locator('#date').fill('2026-08-15');
+    await page.getByLabel('Método de pago', { exact: true }).selectOption({ label: '🏦 Banco' });
+    await page.locator('#btnSubmit').click();
+
+    // La fila muestra "Banco" en su select y el formulario vuelve a "Sin indicar"
+    const rowSelect = page.getByLabel('Método de pago de Pago E2E');
+    await expect(rowSelect).toHaveValue('banco');
+    await expect(rowSelect).toHaveClass(/metodo-pago-banco/);
+    await expect(page.locator('#metodoPago')).toHaveValue('');
+    // La categoría se muestra con su emoji
+    await expect(page.locator('#expensesTable')).toContainText('🍽️ Comida');
+
+    // Cambiar la fila a "Efectivo" guarda al instante
+    await rowSelect.selectOption('efectivo');
+    await expect(page.getByLabel('Método de pago de Pago E2E')).toHaveClass(/metodo-pago-efectivo/);
+
+    // Recarga + desbloqueo: el cambio persiste
+    await page.reload();
+    await page.locator('#unlockPassphrase').fill(PASSPHRASE);
+    await page.locator('#btnUnlock').click();
+    await expect(page.locator('#passphraseModal')).toBeHidden();
+    await expect(page.getByLabel('Método de pago de Pago E2E')).toHaveValue('efectivo');
+
+    expect(errors, errors.join('\n')).toEqual([]);
+});
