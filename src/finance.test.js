@@ -1160,3 +1160,437 @@ describe('setDisplayConfig cache aplicado en formatAmount()', () => {
         expect(finance.formatAmount(1500)).toBe('€1500,00');
     });
 });
+
+// -------------------------------------------------------------------
+// Presupuesto familiar: catálogos (S1, S5, S9)
+// -------------------------------------------------------------------
+describe('Presupuesto familiar: catálogos', () => {
+    it('EXPENSE_CATEGORIES conserva las originales en orden y agrega las nuevas al final', () => {
+        expect(finance.EXPENSE_CATEGORIES).toEqual([
+            'Comida', 'Transporte', 'Hogar', 'Ocio', 'Salud', 'Otro',
+            'Servicios', 'Educación', 'Seguros', 'Impuestos',
+            'Mascotas', 'Ropa', 'Vacaciones', 'Regalos y cumpleaños'
+        ]);
+    });
+
+    it('INCOME_CATEGORIES no cambia', () => {
+        expect(finance.INCOME_CATEGORIES).toEqual(['Sueldo', 'Freelance', 'Inversiones', 'Varios']);
+    });
+
+    it('GRUPOS es fijo / variable / ahorro', () => {
+        expect(finance.GRUPOS).toEqual(['fijo', 'variable', 'ahorro']);
+    });
+
+    it('METODOS_PAGO lista efectivo y banco con label y emoji', () => {
+        expect(finance.METODOS_PAGO).toEqual([
+            { value: 'efectivo', label: 'Efectivo', emoji: '💵' },
+            { value: 'banco', label: 'Banco', emoji: '🏦' }
+        ]);
+    });
+
+    it('CATEGORY_META cubre todas las categorías por defecto con emoji y grupo', () => {
+        expect(finance.CATEGORY_META).toEqual({
+            Comida: { emoji: '🍽️', grupo: 'variable' },
+            Transporte: { emoji: '🚌', grupo: 'variable' },
+            Hogar: { emoji: '🏠', grupo: 'fijo' },
+            Ocio: { emoji: '🎉', grupo: 'variable' },
+            Salud: { emoji: '💊', grupo: 'variable' },
+            Otro: { emoji: '📦', grupo: 'variable' },
+            Servicios: { emoji: '💡', grupo: 'fijo' },
+            'Educación': { emoji: '🎓', grupo: 'fijo' },
+            Seguros: { emoji: '🛡️', grupo: 'fijo' },
+            Impuestos: { emoji: '🧾', grupo: 'fijo' },
+            Mascotas: { emoji: '🐾', grupo: 'variable' },
+            Ropa: { emoji: '👕', grupo: 'variable' },
+            Vacaciones: { emoji: '✈️', grupo: 'variable' },
+            'Regalos y cumpleaños': { emoji: '🎂', grupo: 'variable' },
+            Sueldo: { emoji: '💼', grupo: '' },
+            Freelance: { emoji: '💻', grupo: '' },
+            Inversiones: { emoji: '📈', grupo: '' },
+            Varios: { emoji: '✨', grupo: '' }
+        });
+    });
+
+    it('getAllCategories incluye las nuevas categorías sin duplicados', () => {
+        const cats = finance.getAllCategories();
+        expect(cats).toContain('Regalos y cumpleaños');
+        expect(cats).toContain('Servicios');
+        expect(new Set(cats).size).toBe(cats.length);
+    });
+});
+
+// -------------------------------------------------------------------
+// normalizeMetodoPago() (S2/S4 consumen; T1 define el contrato)
+// -------------------------------------------------------------------
+describe('normalizeMetodoPago()', () => {
+    it('acepta efectivo y banco', () => {
+        expect(finance.normalizeMetodoPago('efectivo')).toBe('efectivo');
+        expect(finance.normalizeMetodoPago('banco')).toBe('banco');
+    });
+
+    it('cualquier otro valor => cadena vacía', () => {
+        expect(finance.normalizeMetodoPago(undefined)).toBe('');
+        expect(finance.normalizeMetodoPago(null)).toBe('');
+        expect(finance.normalizeMetodoPago('')).toBe('');
+        expect(finance.normalizeMetodoPago('tarjeta')).toBe('');
+        expect(finance.normalizeMetodoPago(42)).toBe('');
+        expect(finance.normalizeMetodoPago({})).toBe('');
+    });
+});
+
+// -------------------------------------------------------------------
+// getCategoryEmoji() (S5)
+// -------------------------------------------------------------------
+describe('getCategoryEmoji()', () => {
+    it('usa el emoji del catálogo para categorías por defecto', () => {
+        expect(finance.getCategoryEmoji('Comida', 'expense')).toBe('🍽️');
+        expect(finance.getCategoryEmoji('Regalos y cumpleaños', 'expense')).toBe('🎂');
+        expect(finance.getCategoryEmoji('Sueldo', 'income')).toBe('💼');
+    });
+
+    it('el emoji personalizado tiene prioridad sobre el catálogo', () => {
+        const customs = [{ nombre: 'Comida', tipo: 'expense', emoji: '🥗' }];
+        expect(finance.getCategoryEmoji('Comida', 'expense', customs)).toBe('🥗');
+    });
+
+    it('categoría personalizada con emoji propio', () => {
+        const customs = [{ nombre: 'Gimnasio', tipo: 'expense', emoji: '🏋️' }];
+        expect(finance.getCategoryEmoji('Gimnasio', 'expense', customs)).toBe('🏋️');
+    });
+
+    it('personalizada sin emoji cae al catálogo y luego al emoji del tipo', () => {
+        const customs = [{ nombre: 'Hogar', tipo: 'expense' }, { nombre: 'Gimnasio', tipo: 'expense', emoji: '' }];
+        expect(finance.getCategoryEmoji('Hogar', 'expense', customs)).toBe('🏠');
+        expect(finance.getCategoryEmoji('Gimnasio', 'expense', customs)).toBe('💸');
+    });
+
+    it('categoría desconocida usa el emoji por tipo', () => {
+        expect(finance.getCategoryEmoji('Nueva', 'expense')).toBe('💸');
+        expect(finance.getCategoryEmoji('Nueva', 'income')).toBe('💰');
+        expect(finance.getCategoryEmoji('Nueva', 'savings')).toBe('🏦');
+    });
+
+    it('no muta las categorías personalizadas', () => {
+        const customs = [{ nombre: 'Gimnasio', tipo: 'expense', emoji: '🏋️' }];
+        const copia = JSON.parse(JSON.stringify(customs));
+        finance.getCategoryEmoji('Gimnasio', 'expense', customs);
+        expect(customs).toEqual(copia);
+    });
+});
+
+// -------------------------------------------------------------------
+// getCategoryGrupo() (S1)
+// -------------------------------------------------------------------
+describe('getCategoryGrupo()', () => {
+    it('tipo savings siempre es ahorro', () => {
+        expect(finance.getCategoryGrupo('Comida', 'savings')).toBe('ahorro');
+        expect(finance.getCategoryGrupo('Cualquiera', 'savings')).toBe('ahorro');
+    });
+
+    it('tipo income no tiene grupo', () => {
+        expect(finance.getCategoryGrupo('Sueldo', 'income')).toBe('');
+        expect(finance.getCategoryGrupo('Hogar', 'income')).toBe('');
+    });
+
+    it('gasto usa el grupo del catálogo', () => {
+        expect(finance.getCategoryGrupo('Hogar', 'expense')).toBe('fijo');
+        expect(finance.getCategoryGrupo('Servicios', 'expense')).toBe('fijo');
+        expect(finance.getCategoryGrupo('Comida', 'expense')).toBe('variable');
+    });
+
+    it('el grupo personalizado tiene prioridad sobre el catálogo', () => {
+        const customs = [{ nombre: 'Comida', tipo: 'expense', grupo: 'fijo' }];
+        expect(finance.getCategoryGrupo('Comida', 'expense', customs)).toBe('fijo');
+    });
+
+    it('acepta grupo personalizado ahorro', () => {
+        const customs = [{ nombre: 'Colchón', tipo: 'expense', grupo: 'ahorro' }];
+        expect(finance.getCategoryGrupo('Colchón', 'expense', customs)).toBe('ahorro');
+    });
+
+    it('grupo personalizado inválido cae al catálogo y luego a variable', () => {
+        const customs = [{ nombre: 'Hogar', tipo: 'expense', grupo: 'raro' }, { nombre: 'Gimnasio', tipo: 'expense', grupo: 'raro' }];
+        expect(finance.getCategoryGrupo('Hogar', 'expense', customs)).toBe('fijo');
+        expect(finance.getCategoryGrupo('Gimnasio', 'expense', customs)).toBe('variable');
+    });
+
+    it('gasto desconocido o con categoría de ingreso es variable', () => {
+        expect(finance.getCategoryGrupo('Nueva', 'expense')).toBe('variable');
+        expect(finance.getCategoryGrupo('Sueldo', 'expense')).toBe('variable');
+    });
+});
+
+// -------------------------------------------------------------------
+// listFunds() (S7)
+// -------------------------------------------------------------------
+describe('listFunds()', () => {
+    it('devuelve solo las personalizadas con fondo válido', () => {
+        const customs = [
+            { nombre: 'Cumpleaños familia', tipo: 'expense', emoji: '🎈', fondo: { montoAnual: 600, mesPago: 10 } },
+            { nombre: 'SOAT', tipo: 'expense', fondo: { montoAnual: 360, mesPago: 1 } },
+            { nombre: 'Gimnasio', tipo: 'expense' },
+            { nombre: 'Monto cero', tipo: 'expense', fondo: { montoAnual: 0, mesPago: 5 } },
+            { nombre: 'Mes 13', tipo: 'expense', fondo: { montoAnual: 100, mesPago: 13 } },
+            { nombre: 'Mes 0', tipo: 'expense', fondo: { montoAnual: 100, mesPago: 0 } }
+        ];
+        expect(finance.listFunds(customs)).toEqual([
+            { nombre: 'Cumpleaños familia', emoji: '🎈', montoAnual: 600, mesPago: 10 },
+            { nombre: 'SOAT', emoji: '💸', montoAnual: 360, mesPago: 1 }
+        ]);
+    });
+
+    it('sin categorías personalizadas devuelve vacío', () => {
+        expect(finance.listFunds([])).toEqual([]);
+        expect(finance.listFunds(undefined)).toEqual([]);
+    });
+});
+
+// -------------------------------------------------------------------
+// calculateFundStatus() (S7)
+// -------------------------------------------------------------------
+describe('calculateFundStatus()', () => {
+    const fondo = { nombre: 'Cumpleaños familia', emoji: '🎂', montoAnual: 1200, mesPago: 10 };
+    const marzo = new Date(2026, 2, 15);
+
+    it('calcula ahorrado, pagado, saldo, faltante, porcentaje y cuotas', () => {
+        const entries = [
+            { tipo: 'savings', monto: 100, categoria: 'Cumpleaños familia', fecha: '2026-01-05' },
+            { tipo: 'savings', monto: 200, categoria: 'Cumpleaños familia', fecha: '2026-02-05' },
+            { tipo: 'expense', monto: 50, categoria: 'Cumpleaños familia', fecha: '2026-02-20' },
+            { tipo: 'savings', monto: 999, categoria: 'Otra cosa', fecha: '2026-02-05' },
+            { tipo: 'income', monto: 999, categoria: 'Cumpleaños familia', fecha: '2026-02-05' }
+        ];
+        expect(finance.calculateFundStatus(fondo, entries, marzo)).toEqual({
+            nombre: 'Cumpleaños familia',
+            emoji: '🎂',
+            montoAnual: 1200,
+            mesPago: 10,
+            cuotaMensual: 100,
+            ahorrado: 300,
+            pagado: 50,
+            saldo: 250,
+            faltante: 950,
+            porcentaje: 21,
+            mesesRestantes: 8,
+            cuotaSugerida: 118.75
+        });
+    });
+
+    it('cuotaMensual y cuotaSugerida se redondean a 2 decimales', () => {
+        const f = { nombre: 'X', emoji: '💸', montoAnual: 1000, mesPago: 12 };
+        const r = finance.calculateFundStatus(f, [], new Date(2026, 9, 1));
+        expect(r.cuotaMensual).toBe(83.33);
+        expect(r.mesesRestantes).toBe(3);
+        expect(r.cuotaSugerida).toBe(333.33);
+    });
+
+    it('mes de pago igual al mes actual => 1 mes restante', () => {
+        const r = finance.calculateFundStatus(fondo, [], new Date(2026, 9, 31));
+        expect(r.mesesRestantes).toBe(1);
+        expect(r.cuotaSugerida).toBe(1200);
+    });
+
+    it('mes de pago ya pasado este año cuenta hasta el del año siguiente', () => {
+        const r = finance.calculateFundStatus(fondo, [], new Date(2026, 10, 1));
+        expect(r.mesesRestantes).toBe(12);
+        expect(r.cuotaSugerida).toBe(100);
+    });
+
+    it('frontera de año: diciembre con pago en enero => 2 meses', () => {
+        const f = { ...fondo, mesPago: 1 };
+        expect(finance.calculateFundStatus(f, [], new Date(2026, 11, 23)).mesesRestantes).toBe(2);
+        expect(finance.calculateFundStatus(f, [], new Date(2027, 0, 1)).mesesRestantes).toBe(1);
+    });
+
+    it('montoAnual 0 => cuota 0, porcentaje 0, faltante 0', () => {
+        const f = { nombre: 'Vacío', emoji: '💸', montoAnual: 0, mesPago: 6 };
+        const entries = [{ tipo: 'savings', monto: 40, categoria: 'Vacío', fecha: '2026-01-01' }];
+        const r = finance.calculateFundStatus(f, entries, marzo);
+        expect(r.cuotaMensual).toBe(0);
+        expect(r.porcentaje).toBe(0);
+        expect(r.faltante).toBe(0);
+        expect(r.cuotaSugerida).toBe(0);
+        expect(r.saldo).toBe(40);
+    });
+
+    it('saldo negativo cuando se pagó más de lo ahorrado', () => {
+        const entries = [
+            { tipo: 'savings', monto: 100, categoria: 'Cumpleaños familia', fecha: '2026-01-05' },
+            { tipo: 'expense', monto: 300, categoria: 'Cumpleaños familia', fecha: '2026-02-20' }
+        ];
+        const r = finance.calculateFundStatus(fondo, entries, marzo);
+        expect(r.saldo).toBe(-200);
+        expect(r.faltante).toBe(1400);
+        expect(r.porcentaje).toBe(0);
+    });
+
+    it('porcentaje con tope 100 y faltante 0 cuando se ahorró de más', () => {
+        const entries = [{ tipo: 'savings', monto: 1500, categoria: 'Cumpleaños familia', fecha: '2026-01-05' }];
+        const r = finance.calculateFundStatus(fondo, entries, marzo);
+        expect(r.porcentaje).toBe(100);
+        expect(r.faltante).toBe(0);
+        expect(r.cuotaSugerida).toBe(0);
+    });
+
+    it('no muta el fondo ni los movimientos', () => {
+        const entries = [{ tipo: 'savings', monto: 100, categoria: 'Cumpleaños familia', fecha: '2026-01-05' }];
+        const copiaEntries = JSON.parse(JSON.stringify(entries));
+        const copiaFondo = { ...fondo };
+        finance.calculateFundStatus(fondo, entries, marzo);
+        expect(entries).toEqual(copiaEntries);
+        expect(fondo).toEqual(copiaFondo);
+    });
+});
+
+// -------------------------------------------------------------------
+// calculateFamilyMonth() (S1)
+// -------------------------------------------------------------------
+describe('calculateFamilyMonth()', () => {
+    const customs = [
+        { nombre: 'Cumpleaños familia', tipo: 'expense', fondo: { montoAnual: 1200, mesPago: 10 } },
+        { nombre: 'Colchón', tipo: 'expense', grupo: 'ahorro' }
+    ];
+    const entries = [
+        { tipo: 'income', monto: 3000, categoria: 'Sueldo', fecha: '2026-03-01' },
+        { tipo: 'expense', monto: 800, categoria: 'Hogar', fecha: '2026-03-02', metodoPago: 'banco' },
+        { tipo: 'expense', monto: 100, categoria: 'Servicios', fecha: '2026-03-03', metodoPago: 'banco' },
+        { tipo: 'expense', monto: 200, categoria: 'Comida', fecha: '2026-03-04', metodoPago: 'efectivo' },
+        { tipo: 'expense', monto: 50, categoria: 'Comida', fecha: '2026-03-31' },
+        { tipo: 'expense', monto: 300, categoria: 'Ocio', fecha: '2026-03-10', metodoPago: 'tarjeta' },
+        { tipo: 'expense', monto: 70, categoria: 'Colchón', fecha: '2026-03-11', metodoPago: 'efectivo' },
+        { tipo: 'savings', monto: 100, categoria: 'Cumpleaños familia', fecha: '2026-03-15' },
+        { tipo: 'savings', monto: 400, categoria: 'Ahorro', fecha: '2026-03-16' },
+        { tipo: 'expense', monto: 999, categoria: 'Comida', fecha: '2026-02-28' },
+        { tipo: 'expense', monto: 999, categoria: 'Comida', fecha: '2026-04-01' }
+    ];
+
+    it('separa fijo, variable y ahorro y calcula balance', () => {
+        const r = finance.calculateFamilyMonth(entries, '2026-03', customs);
+        expect(r.month).toBe('2026-03');
+        expect(r.ingresos).toBe(3000);
+        expect(r.fijo).toBe(900);
+        expect(r.variable).toBe(550);
+        expect(r.ahorro).toBe(570);
+        expect(r.gastos).toBe(1450);
+        expect(r.balance).toBe(980);
+    });
+
+    it('porCategoria agrupa y ordena por total descendente', () => {
+        const r = finance.calculateFamilyMonth(entries, '2026-03', customs);
+        expect(r.porCategoria).toEqual({
+            fijo: [{ categoria: 'Hogar', total: 800 }, { categoria: 'Servicios', total: 100 }],
+            variable: [{ categoria: 'Ocio', total: 300 }, { categoria: 'Comida', total: 250 }],
+            ahorro: [
+                { categoria: 'Ahorro', total: 400 },
+                { categoria: 'Cumpleaños familia', total: 100 },
+                { categoria: 'Colchón', total: 70 }
+            ]
+        });
+    });
+
+    it('porMetodo solo suma gastos; legacy sin metodoPago o inválido => sinDefinir', () => {
+        const r = finance.calculateFamilyMonth(entries, '2026-03', customs);
+        expect(r.porMetodo).toEqual({ efectivo: 270, banco: 900, sinDefinir: 350 });
+    });
+
+    it('planificado agrupa budgets por grupo y suma la cuota mensual de cada fondo al ahorro', () => {
+        const budgets = { Hogar: 900, Servicios: 150, Comida: 400, Ocio: 100, Colchón: 50, 'Cumpleaños familia': 20 };
+        const r = finance.calculateFamilyMonth(entries, '2026-03', customs, budgets);
+        expect(r.planificado).toEqual({ fijo: 1050, variable: 500, ahorro: 150 }); // el budget de 'Cumpleaños familia' (fondo) se ignora: manda la cuota
+    });
+
+    it('sin budgets el plan solo tiene la cuota de los fondos', () => {
+        const r = finance.calculateFamilyMonth(entries, '2026-03', customs);
+        expect(r.planificado).toEqual({ fijo: 0, variable: 0, ahorro: 100 });
+    });
+
+    it('mes sin movimientos devuelve todo en cero', () => {
+        expect(finance.calculateFamilyMonth(entries, '2025-12')).toEqual({
+            month: '2025-12',
+            ingresos: 0, fijo: 0, variable: 0, ahorro: 0, gastos: 0, balance: 0,
+            porCategoria: { fijo: [], variable: [], ahorro: [] },
+            porMetodo: { efectivo: 0, banco: 0, sinDefinir: 0 },
+            planificado: { fijo: 0, variable: 0, ahorro: 0 }
+        });
+    });
+
+    it('respeta las fronteras del mes (primer y último día)', () => {
+        const borde = [
+            { tipo: 'expense', monto: 10, categoria: 'Comida', fecha: '2026-01-31' },
+            { tipo: 'expense', monto: 20, categoria: 'Comida', fecha: '2026-02-01' },
+            { tipo: 'expense', monto: 30, categoria: 'Comida', fecha: '2026-02-28' },
+            { tipo: 'expense', monto: 40, categoria: 'Comida', fecha: '2026-03-01' }
+        ];
+        expect(finance.calculateFamilyMonth(borde, '2026-02').variable).toBe(50);
+    });
+
+    it('no muta argumentos', () => {
+        const budgets = { Hogar: 900 };
+        const copias = JSON.stringify([entries, customs, budgets]);
+        finance.calculateFamilyMonth(entries, '2026-03', customs, budgets);
+        expect(JSON.stringify([entries, customs, budgets])).toBe(copias);
+    });
+});
+
+// -------------------------------------------------------------------
+// calculateAnnualPlan() (S1, S7)
+// -------------------------------------------------------------------
+describe('calculateAnnualPlan()', () => {
+    const customs = [{ nombre: 'SOAT', tipo: 'expense', fondo: { montoAnual: 360, mesPago: 1 } }];
+    const entries = [
+        { tipo: 'income', monto: 3000, categoria: 'Sueldo', fecha: '2026-01-01' },
+        { tipo: 'expense', monto: 800, categoria: 'Hogar', fecha: '2026-01-02' },
+        { tipo: 'expense', monto: 200, categoria: 'Comida', fecha: '2026-01-31' },
+        { tipo: 'savings', monto: 30, categoria: 'SOAT', fecha: '2026-06-15' },
+        { tipo: 'income', monto: 3000, categoria: 'Sueldo', fecha: '2026-12-31' },
+        { tipo: 'expense', monto: 500, categoria: 'Regalos y cumpleaños', fecha: '2026-12-24' },
+        { tipo: 'expense', monto: 999, categoria: 'Comida', fecha: '2025-12-31' },
+        { tipo: 'income', monto: 999, categoria: 'Sueldo', fecha: '2027-01-01' }
+    ];
+
+    it('siempre devuelve los 12 meses del año, incluso vacíos', () => {
+        const r = finance.calculateAnnualPlan([], 2026);
+        expect(r.year).toBe(2026);
+        expect(r.months.map(m => m.month)).toEqual([
+            '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06',
+            '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'
+        ]);
+        r.months.forEach(m => {
+            expect(m).toEqual({ month: m.month, ingresos: 0, fijo: 0, variable: 0, ahorro: 0, balance: 0 });
+        });
+    });
+
+    it('calcula cada mes respetando las fronteras de año', () => {
+        const r = finance.calculateAnnualPlan(entries, 2026, customs);
+        expect(r.months[0]).toEqual({ month: '2026-01', ingresos: 3000, fijo: 800, variable: 200, ahorro: 0, balance: 2000 });
+        expect(r.months[5]).toEqual({ month: '2026-06', ingresos: 0, fijo: 0, variable: 0, ahorro: 30, balance: -30 });
+        expect(r.months[11]).toEqual({ month: '2026-12', ingresos: 3000, fijo: 0, variable: 500, ahorro: 0, balance: 2500 });
+    });
+
+    it('totales suman los 12 meses', () => {
+        const r = finance.calculateAnnualPlan(entries, 2026, customs);
+        expect(r.totales).toEqual({ ingresos: 6000, fijo: 800, variable: 700, ahorro: 30, balance: 4470 });
+    });
+
+    it('planAnual = planificado mensual x 12 (budgets + cuota de fondos)', () => {
+        const budgets = { Hogar: 900, Comida: 400 };
+        const r = finance.calculateAnnualPlan(entries, 2026, customs, budgets);
+        expect(r.planAnual).toEqual({ fijo: 10800, variable: 4800, ahorro: 360 });
+    });
+
+    it('acepta el año como string', () => {
+        const r = finance.calculateAnnualPlan(entries, '2026', customs);
+        expect(r.months[0].month).toBe('2026-01');
+        expect(r.totales.ingresos).toBe(6000);
+    });
+});
+
+describe('calculateFamilyMonth() - presupuesto sobre una categoría que es fondo', () => {
+    it('no duplica: si la categoría es un fondo, manda la cuota mensual y se ignora su budget', () => {
+        const customs = [{ nombre: 'Seguro auto', tipo: 'expense', fondo: { montoAnual: 1200, mesPago: 6 } }];
+        const r = finance.calculateFamilyMonth([], '2026-03', customs, { 'Seguro auto': 500 });
+        expect(r.planificado.ahorro).toBe(100);
+        expect(r.planificado.fijo).toBe(0);
+        expect(r.planificado.variable).toBe(0);
+    });
+});
