@@ -93,7 +93,21 @@ function createCloudSync(dependencies = {}) {
         }
     }
 
+    // Evita dos verificaciones/importaciones simultáneas (la derivación de la clave tarda
+    // varios segundos y el botón sigue activo hasta que se bloquea la UI).
+    let importInFlight = false;
+
     async function confirmImport(bundle) {
+        if (importInFlight) return { ok: false, busy: true };
+        importInFlight = true;
+        try {
+            return await runConfirmedImport(bundle);
+        } finally {
+            importInFlight = false;
+        }
+    }
+
+    async function runConfirmedImport(bundle) {
         const page = getDocument();
         const passphraseInput = page.getElementById('importPassphrase');
         const errorEl = page.getElementById('importError');

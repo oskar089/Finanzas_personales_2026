@@ -241,7 +241,16 @@ async function claudeFetch(settings, messages, opts = {}) {
 
 // --- Interno: despacho con ajustes explícitos -------------------------
 
+// Revalida la URL justo antes de enviar la API key: cubre configuraciones guardadas
+// antes de exigir https (la validación del modal solo corre al guardar).
+function assertSecureBaseUrl(settings) {
+    if (!isSecureProviderUrl(settings.baseUrl)) {
+        throw new Error('La URL del proveedor debe usar https (http solo para localhost o la red local). Corregila en Ajustes de IA.');
+    }
+}
+
 async function _dispatchWithSettings(settings, messages, opts) {
+    assertSecureBaseUrl(settings);
     switch (settings.provider) {
         case 'local':
         case 'openai':
@@ -267,6 +276,10 @@ async function chatCompletion(messages, opts = {}) {
 async function discoverModels(settings) {
     const providerConfig = PROVIDERS[settings.provider];
     if (!providerConfig || !providerConfig.modelsEndpoint) {
+        return [];
+    }
+
+    if (!isSecureProviderUrl(settings.baseUrl)) {
         return [];
     }
 

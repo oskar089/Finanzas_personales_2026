@@ -457,6 +457,44 @@ describe('claudeFetch()', () => {
 // -------------------------------------------------------------------
 // chatCompletion() — routing
 // -------------------------------------------------------------------
+describe('URL insegura ya guardada (revalidación al usar la API key)', () => {
+    const insecureSettings = { ...openaiSettings, baseUrl: 'http://api.example.com' };
+
+    it('chatCompletion rechaza una baseUrl http pública guardada y no hace ninguna petición', async () => {
+        await storage.saveAiSettings(insecureSettings);
+        const fetchFn = mockFetch({ choices: [{ message: { content: 'nunca' } }] });
+
+        await expect(aiProviders.chatCompletion(sampleMessages)).rejects.toThrow(/https/);
+        expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('testConnection informa el error sin enviar la API key', async () => {
+        const fetchFn = mockFetch({ choices: [{ message: { content: 'nunca' } }] });
+
+        const result = await aiProviders.testConnection(insecureSettings);
+
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/https/);
+        expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('discoverModels devuelve lista vacía sin tocar la red', async () => {
+        const fetchFn = mockFetch({ data: [{ id: 'm1' }] });
+
+        expect(await aiProviders.discoverModels(insecureSettings)).toEqual([]);
+        expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('una baseUrl local por http sigue funcionando', async () => {
+        await storage.saveAiSettings(defaultSettings);
+        mockFetch({ choices: [{ message: { content: 'ok local' } }] });
+
+        const result = await aiProviders.chatCompletion(sampleMessages);
+
+        expect(result.text).toBe('ok local');
+    });
+});
+
 describe('chatCompletion() routing', () => {
     it('routes to openaiCompatibleFetch for local provider', async () => {
         await storage.saveAiSettings(defaultSettings);
