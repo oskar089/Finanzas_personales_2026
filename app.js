@@ -382,6 +382,7 @@ async function addCustomCategory() {
 }
 
 async function deleteCustomCategory(nombre) {
+    if (!confirm(`¿Eliminar la categoría "${nombre}"? Los movimientos que ya la usan se conservan, pero pierden su emoji y su grupo.`)) return;
     const next = customCategories.filter(
         c => c.nombre.toLowerCase() !== nombre.toLowerCase()
     );

@@ -455,3 +455,29 @@ test('presupuesto familiar: la pestaña Guía muestra los pasos clave y el enlac
 
     expect(errors, errors.join('\n')).toEqual([]);
 });
+
+test('categoría propia: borrar pide confirmación y respeta el "cancelar"', async ({ page }) => {
+    await setupPassphrase(page);
+    await page.locator('#btnManageCategories').click();
+    const modal = page.locator('#categoriesModal');
+    await expect(modal).toBeVisible();
+    await modal.getByLabel('Nombre de la categoría').fill('Gimnasio');
+    await page.locator('#btnAddCustomCat').click();
+    const lista = page.locator('#customExpenseCats');
+    await expect(lista).toContainText('Gimnasio');
+
+    // Cancelar el diálogo: la categoría sigue estando
+    let mensaje = '';
+    page.once('dialog', async dialog => {
+        mensaje = dialog.message();
+        await dialog.dismiss();
+    });
+    await modal.getByLabel('Eliminar Gimnasio').click();
+    await expect.poll(() => mensaje).toContain('Gimnasio');
+    await expect(lista).toContainText('Gimnasio');
+
+    // Aceptar el diálogo: se elimina
+    page.once('dialog', dialog => dialog.accept());
+    await modal.getByLabel('Eliminar Gimnasio').click();
+    await expect(lista).not.toContainText('Gimnasio');
+});

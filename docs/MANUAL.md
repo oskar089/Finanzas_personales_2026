@@ -204,7 +204,7 @@ La categoría nueva aparece en la lista de **Categoría** del formulario, en los
 
 En **🏷️ Gestionar Categorías**, junto a cada categoría tuya está el botón **✏️ Editar**. Podés cambiar el **emoji**, el **grupo** y el **fondo anual** (monto y mes). El nombre y el tipo quedan fijos (ver 5.3). Tocá **Guardar cambios** o **Cancelar**.
 
-La **✕** al lado de cada categoría la elimina (sin pedir confirmación). Los movimientos que ya la usaban **no se borran**: siguen con ese nombre, pero sin su emoji ni su grupo.
+La **✕** al lado de cada categoría la elimina (antes te pide confirmación). Los movimientos que ya la usaban **no se borran**: siguen con ese nombre, pero sin su emoji ni su grupo.
 
 ### 5.6 Qué NO hay que hacer
 
