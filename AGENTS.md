@@ -18,6 +18,7 @@
 ## General
 - Comentarios en español (este proyecto es personal y en español).
 - Nombres de variables y funciones en español o inglés, pero ser consistente.
+- Convención de nombres: las funciones llevan verbo en inglés (`getCategoryGrupo`, `renderMetodoPagoOptions`); los términos del dominio (`tipo`, `grupo`, `monto`, `fondo`, `cuota`, `datos`, `metodoPago`) van en español, tanto en los campos de datos como en variables locales y parámetros.
 - Una sola fuente de verdad en el estado de la app.
 
 ## Testing

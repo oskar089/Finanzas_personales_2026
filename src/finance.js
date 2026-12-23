@@ -15,7 +15,16 @@ const EXPENSE_CATEGORIES = [
     'Hogar',
     'Ocio',
     'Salud',
-    'Otro'
+    'Otro',
+    // Presupuesto familiar: categorías nuevas agregadas al final (no se quita ninguna)
+    'Servicios',
+    'Educación',
+    'Seguros',
+    'Impuestos',
+    'Mascotas',
+    'Ropa',
+    'Vacaciones',
+    'Regalos y cumpleaños'
 ];
 
 const INCOME_CATEGORIES = [
@@ -24,6 +33,54 @@ const INCOME_CATEGORIES = [
     'Inversiones',
     'Varios'
 ];
+
+// --- Presupuesto familiar: catálogos -------------------------------
+
+// Grupos de planificación del presupuesto familiar.
+const GRUPOS = ['fijo', 'variable', 'ahorro'];
+
+// Métodos de pago opcionales de un movimiento (campo `metodoPago`).
+const METODOS_PAGO = [
+    { value: 'efectivo', label: 'Efectivo', emoji: '💵' },
+    { value: 'banco', label: 'Banco', emoji: '🏦' }
+];
+
+// Emoji y grupo de cada categoría por defecto. Los ingresos no tienen grupo.
+const CATEGORY_META = {
+    Comida: { emoji: '🍽️', grupo: 'variable' },
+    Transporte: { emoji: '🚌', grupo: 'variable' },
+    Hogar: { emoji: '🏠', grupo: 'fijo' },
+    Ocio: { emoji: '🎉', grupo: 'variable' },
+    Salud: { emoji: '💊', grupo: 'variable' },
+    Otro: { emoji: '📦', grupo: 'variable' },
+    Servicios: { emoji: '💡', grupo: 'fijo' },
+    'Educación': { emoji: '🎓', grupo: 'fijo' },
+    Seguros: { emoji: '🛡️', grupo: 'fijo' },
+    Impuestos: { emoji: '🧾', grupo: 'fijo' },
+    Mascotas: { emoji: '🐾', grupo: 'variable' },
+    Ropa: { emoji: '👕', grupo: 'variable' },
+    Vacaciones: { emoji: '✈️', grupo: 'variable' },
+    'Regalos y cumpleaños': { emoji: '🎂', grupo: 'variable' },
+    Sueldo: { emoji: '💼', grupo: '' },
+    Freelance: { emoji: '💻', grupo: '' },
+    Inversiones: { emoji: '📈', grupo: '' },
+    Varios: { emoji: '✨', grupo: '' }
+};
+
+// Emoji de respaldo según el tipo de movimiento.
+const TIPO_EMOJI = { expense: '💸', income: '💰', savings: '🏦' };
+
+// Nombres de los meses (índice 0 = Enero); el mes de pago de un fondo va de 1 a 12.
+const NOMBRES_MESES = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+
+// Tipos permitidos para una categoría personalizada.
+const CUSTOM_CATEGORY_TIPOS = ['expense', 'income'];
+
+// Campos opcionales de una categoría personalizada (emoji, grupo y fondo anual).
+const CUSTOM_CATEGORY_EXTRAS = ['emoji', 'grupo', 'fondo'];
 
 // --- Catálogo de monedas -------------------------------------------
 
@@ -417,6 +474,337 @@ function listMonths(from, to) {
     });
 }
 
+// --- Presupuesto familiar: funciones puras --------------------------
+
+// Normaliza el método de pago: solo 'efectivo' o 'banco'; cualquier otro valor => ''.
+function normalizeMetodoPago(value) {
+    return METODOS_PAGO.some(metodo => metodo.value === value) ? value : '';
+}
+
+// Convierte la etiqueta de método de pago de un Excel ('Efectivo', 'BANCO', ...)
+// a su valor; ignora mayúsculas, tildes y espacios. Desconocido o vacío => ''.
+function parseMetodoPagoLabel(label) {
+    if (typeof label !== 'string') return '';
+    const clave = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const metodo = METODOS_PAGO.find(m => m.label.toLowerCase() === clave || m.value === clave);
+    return normalizeMetodoPago(metodo ? metodo.value : '');
+}
+
+// Busca una categoría personalizada por nombre exacto (o undefined).
+function findCustomCategory(categoria, customCategories) {
+    return (customCategories || []).find(custom => custom && custom.nombre === categoria);
+}
+
+// Redondea un monto a 2 decimales.
+function roundMoney(monto) {
+    return Math.round(Number(monto) * 100) / 100;
+}
+
+// Suma los montos de los movimientos de un tipo y una categoría dados.
+function sumByTypeAndCategory(entries, tipo, categoria) {
+    return (entries || [])
+        .filter(e => e.tipo === tipo && e.categoria === categoria)
+        .reduce((acc, e) => acc + Number(e.monto), 0);
+}
+
+// Emoji de una categoría: personalizado -> catálogo -> emoji del tipo.
+function getCategoryEmoji(categoria, tipo, customCategories = []) {
+    const custom = findCustomCategory(categoria, customCategories);
+    if (custom && typeof custom.emoji === 'string' && custom.emoji.trim()) return custom.emoji;
+    const meta = CATEGORY_META[categoria];
+    if (meta && meta.emoji) return meta.emoji;
+    return TIPO_EMOJI[tipo] || TIPO_EMOJI.expense;
+}
+
+// Grupo de una categoría: ahorro para savings, '' para income y, para gastos,
+// grupo personalizado válido -> grupo del catálogo -> 'variable'.
+function getCategoryGrupo(categoria, tipo, customCategories = []) {
+    if (tipo === 'savings') return 'ahorro';
+    if (tipo === 'income') return '';
+    const custom = findCustomCategory(categoria, customCategories);
+    if (custom && GRUPOS.includes(custom.grupo)) {
+        // El pago real de un fondo anual es un gasto: el ahorro ya se contó al apuntarlo.
+        return custom.grupo === 'ahorro' && hasValidFund(custom) ? 'variable' : custom.grupo;
+    }
+    const meta = CATEGORY_META[categoria];
+    if (meta && GRUPOS.includes(meta.grupo)) return meta.grupo;
+    return 'variable';
+}
+
+// Indica si una categoría personalizada define un fondo anual válido.
+function hasValidFund(custom) {
+    if (!custom || !custom.fondo) return false;
+    const montoAnual = Number(custom.fondo.montoAnual);
+    const mesPago = Number(custom.fondo.mesPago);
+    return isFinite(montoAnual) && montoAnual > 0 && Number.isInteger(mesPago) && mesPago >= 1 && mesPago <= 12;
+}
+
+// Fondos anuales: categorías personalizadas con `fondo` válido.
+function listFunds(customCategories) {
+    return (customCategories || [])
+        .filter(hasValidFund)
+        .map(custom => ({
+            nombre: custom.nombre,
+            emoji: getCategoryEmoji(custom.nombre, 'expense', customCategories),
+            montoAnual: Number(custom.fondo.montoAnual),
+            mesPago: Number(custom.fondo.mesPago)
+        }));
+}
+
+// Grupo de un presupuesto al planificar: una categoría con fondo anual cuenta como ahorro.
+function getPlanGroup(categoria, customCategories) {
+    const custom = findCustomCategory(categoria, customCategories);
+    if (hasValidFund(custom)) return 'ahorro';
+    return getCategoryGrupo(categoria, 'expense', customCategories);
+}
+
+// Cuota mensual de un fondo anual: montoAnual / 12 con 2 decimales (0 si el monto no es válido).
+function calculateFundQuota(montoAnual) {
+    const monto = Number(montoAnual);
+    return isFinite(monto) && monto > 0 ? roundMoney(monto / 12) : 0;
+}
+
+const MAX_EMOJI_SYMBOLS = 4;
+const EMOJI_SYMBOL_PATTERN = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u200D\uFE0F\u20E3])+$/u;
+
+// Un emoji válido: solo símbolos pictográficos (sin letras ni números), hasta MAX_EMOJI_SYMBOLS.
+function isValidEmoji(texto) {
+    const limpio = String(texto ?? '').trim();
+    if (limpio === '') return true;
+    const simbolos = typeof Intl.Segmenter === 'function'
+        ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(limpio), parte => parte.segment)
+        : Array.from(limpio);
+    return simbolos.length <= MAX_EMOJI_SYMBOLS && simbolos.every(simbolo => EMOJI_SYMBOL_PATTERN.test(simbolo));
+}
+
+// Valida una categoría personalizada antes de guardarla. `existingNames` son los
+// nombres con los que no puede coincidir (sin distinguir mayúsculas).
+// Devuelve la lista de errores en español (vacía si es válida).
+function validateCustomCategory({ nombre, tipo, grupo, fondo, emoji } = {}, existingNames = []) {
+    const errors = [];
+    const nombreLimpio = String(nombre ?? '').trim();
+    if (!nombreLimpio) {
+        errors.push('Escribí el nombre de la categoría.');
+    } else if ((existingNames || []).some(existente => String(existente).trim().toLowerCase() === nombreLimpio.toLowerCase())) {
+        errors.push(`La categoría "${nombreLimpio}" ya existe.`);
+    }
+    if (!CUSTOM_CATEGORY_TIPOS.includes(tipo)) {
+        errors.push('Seleccioná un tipo válido (gasto o ingreso).');
+    }
+    if (!isValidEmoji(emoji)) {
+        errors.push(`El emoji debe ser solo un emoji (sin letras ni números) de hasta ${MAX_EMOJI_SYMBOLS} símbolos.`);
+    }
+    if (grupo !== undefined && grupo !== '' && !GRUPOS.includes(grupo)) {
+        errors.push('El grupo tiene que ser fijo, variable o ahorro.');
+    }
+    if (fondo) {
+        if (tipo !== 'expense') {
+            errors.push('El fondo anual solo se permite en categorías de gasto.');
+        }
+        const montoAnual = Number(fondo.montoAnual);
+        if (!isFinite(montoAnual) || montoAnual <= 0) {
+            errors.push('El monto anual del fondo tiene que ser mayor a 0.');
+        }
+        const mesPago = Number(fondo.mesPago);
+        if (!Number.isInteger(mesPago) || mesPago < 1 || mesPago > 12) {
+            errors.push('El mes de pago tiene que ser un mes entre 1 y 12.');
+        }
+    }
+    return errors;
+}
+
+// Copia de la categoría con los campos opcionales indicados: los vacíos se quitan
+// (no se guardan vacíos) y el resto de los campos se conserva tal cual.
+function applyCustomCategoryExtras(categoria, { emoji, grupo, fondo } = {}) {
+    const sinExtras = Object.fromEntries(
+        Object.entries(categoria).filter(([key]) => !CUSTOM_CATEGORY_EXTRAS.includes(key))
+    );
+    return {
+        ...sinExtras,
+        ...(emoji ? { emoji } : {}),
+        ...(grupo ? { grupo } : {}),
+        ...(fondo ? { fondo } : {})
+    };
+}
+
+// Estado de un fondo anual: lo ahorrado (savings) menos lo pagado (expense) de su categoría,
+// cuánto falta y la cuota sugerida hasta el mes de pago.
+function calculateFundStatus(fondo, entries, todayDate = new Date()) {
+    const montoAnual = Number(fondo.montoAnual) || 0;
+    const mesPago = Number(fondo.mesPago);
+    const ahorrado = sumByTypeAndCategory(entries, 'savings', fondo.nombre);
+    const pagado = sumByTypeAndCategory(entries, 'expense', fondo.nombre);
+    const saldo = ahorrado - pagado;
+    const faltante = Math.max(0, montoAnual - saldo);
+    const porcentaje = montoAnual > 0
+        ? Math.min(100, Math.max(0, Math.round((saldo / montoAnual) * 100)))
+        : 0;
+    // Meses desde el actual (incluido) hasta el de pago (incluido); si ya pasó, el del año siguiente.
+    const mesActual = todayDate.getMonth() + 1;
+    const mesesRestantes = Math.max(1, mesPago >= mesActual
+        ? mesPago - mesActual + 1
+        : 12 - mesActual + mesPago + 1);
+    return {
+        nombre: fondo.nombre,
+        emoji: fondo.emoji,
+        montoAnual,
+        mesPago,
+        cuotaMensual: calculateFundQuota(montoAnual),
+        ahorrado,
+        pagado,
+        saldo,
+        faltante,
+        porcentaje,
+        mesesRestantes,
+        cuotaSugerida: roundMoney(faltante / mesesRestantes)
+    };
+}
+
+// Plan mensual por grupo: budgets agrupados + la cuota mensual de cada fondo en ahorro.
+function calculatePlannedTotals(customCategories, budgets) {
+    // Si una categoría es un fondo anual, su cuota mensual reemplaza al budget
+    // (evita contar dos veces el mismo ahorro).
+    const fondos = listFunds(customCategories);
+    const nombresFondos = new Set(fondos.map(fondo => fondo.nombre));
+    const desdeBudgets = Object.keys(budgets || {}).reduce((acc, categoria) => {
+        // Los presupuestos de ingreso no son gasto ni ahorro: no entran al plan por grupo.
+        if (nombresFondos.has(categoria) || getCategoryTipo(categoria, customCategories) === 'income') return acc;
+        const monto = Number(budgets[categoria]);
+        const grupo = getPlanGroup(categoria, customCategories);
+        return isFinite(monto) ? { ...acc, [grupo]: acc[grupo] + monto } : acc;
+    }, { fijo: 0, variable: 0, ahorro: 0 });
+    const cuotasFondos = fondos.reduce((acc, fondo) => acc + calculateFundQuota(fondo.montoAnual), 0);
+    return { ...desdeBudgets, ahorro: desdeBudgets.ahorro + cuotasFondos };
+}
+
+// Agrupa categorías para planificar (modal de presupuestos): 'ingresos' para las de ingreso;
+// el resto por grupo de plan (un fondo anual cuenta como ahorro). Conserva el orden recibido.
+function groupCategoriesForPlan(categorias, customCategories = []) {
+    return (categorias || []).reduce((acc, categoria) => {
+        const grupo = getCategoryTipo(categoria, customCategories) === 'income'
+            ? 'ingresos'
+            : getPlanGroup(categoria, customCategories);
+        return { ...acc, [grupo]: [...acc[grupo], categoria] };
+    }, { fijo: [], variable: [], ahorro: [], ingresos: [] });
+}
+
+// Porcentaje (0-100, redondeado) de lo real sobre lo planificado para barras de progreso;
+// 0 si no hay plan positivo o los valores no son válidos.
+function calculateProgressPercent(real, planificado) {
+    const actual = Number(real);
+    const plan = Number(planificado);
+    if (!isFinite(actual) || !isFinite(plan) || plan <= 0 || actual <= 0) return 0;
+    return Math.min(100, Math.round((actual / plan) * 100));
+}
+
+// Convierte un mapa { categoria: total } en lista ordenada por total desc (empate: por nombre).
+function sortCategoryTotals(totals) {
+    return Object.keys(totals)
+        .map(categoria => ({ categoria, total: totals[categoria] }))
+        .sort((a, b) => b.total - a.total || a.categoria.localeCompare(b.categoria));
+}
+
+// Tipo de una categoría para elegir su emoji: personalizada -> ingreso por defecto -> gasto.
+function getCategoryTipo(nombre, customCategories = []) {
+    const custom = findCustomCategory(nombre, customCategories);
+    if (custom) return custom.tipo;
+    return INCOME_CATEGORIES.includes(nombre) ? 'income' : 'expense';
+}
+
+// Resumen del mes 'YYYY-MM': ingresos, fijo, variable y ahorro por separado,
+// desglose por categoría y método de pago, y el plan (budgets + fondos).
+function calculateFamilyMonth(entries, month, customCategories = [], budgets = {}) {
+    const monthEntries = (entries || []).filter(e => typeof e.fecha === 'string' && e.fecha.startsWith(month));
+    const inicial = {
+        ingresos: 0,
+        totales: { fijo: 0, variable: 0, ahorro: 0 },
+        categorias: { fijo: {}, variable: {}, ahorro: {} },
+        porMetodo: { efectivo: 0, banco: 0, sinDefinir: 0 }
+    };
+    const resumen = monthEntries.reduce((acc, e) => {
+        const monto = Number(e.monto);
+        if (e.tipo === 'income') return { ...acc, ingresos: acc.ingresos + monto };
+        if (e.tipo !== 'expense' && e.tipo !== 'savings') return acc;
+        const grupo = getCategoryGrupo(e.categoria, e.tipo, customCategories);
+        const delGrupo = acc.categorias[grupo];
+        const metodo = normalizeMetodoPago(e.metodoPago) || 'sinDefinir';
+        return {
+            ...acc,
+            totales: { ...acc.totales, [grupo]: acc.totales[grupo] + monto },
+            categorias: {
+                ...acc.categorias,
+                [grupo]: { ...delGrupo, [e.categoria]: (delGrupo[e.categoria] || 0) + monto }
+            },
+            porMetodo: e.tipo === 'expense'
+                ? { ...acc.porMetodo, [metodo]: acc.porMetodo[metodo] + monto }
+                : acc.porMetodo
+        };
+    }, inicial);
+    const { fijo, variable, ahorro } = resumen.totales;
+    const gastos = fijo + variable;
+    return {
+        mes: month,
+        ingresos: resumen.ingresos,
+        fijo,
+        variable,
+        ahorro,
+        gastos,
+        balance: resumen.ingresos - gastos - ahorro,
+        porCategoria: {
+            fijo: sortCategoryTotals(resumen.categorias.fijo),
+            variable: sortCategoryTotals(resumen.categorias.variable),
+            ahorro: sortCategoryTotals(resumen.categorias.ahorro)
+        },
+        porMetodo: resumen.porMetodo,
+        planificado: calculatePlannedTotals(customCategories, budgets)
+    };
+}
+
+// Plan anual: los 12 meses del año (siempre presentes), sus totales y el plan x 12.
+function calculateAnnualPlan(entries, year, customCategories = [], budgets = {}) {
+    const months = listMonths(`${year}-01`, `${year}-12`).map(month => {
+        const resumen = calculateFamilyMonth(entries, month, customCategories, {});
+        return {
+            mes: month,
+            ingresos: resumen.ingresos,
+            fijo: resumen.fijo,
+            variable: resumen.variable,
+            ahorro: resumen.ahorro,
+            balance: resumen.balance
+        };
+    });
+    const totales = months.reduce((acc, m) => ({
+        ingresos: acc.ingresos + m.ingresos,
+        fijo: acc.fijo + m.fijo,
+        variable: acc.variable + m.variable,
+        ahorro: acc.ahorro + m.ahorro,
+        balance: acc.balance + m.balance
+    }), { ingresos: 0, fijo: 0, variable: 0, ahorro: 0, balance: 0 });
+    const planificado = calculatePlannedTotals(customCategories, budgets);
+    return {
+        anio: Number(year),
+        meses: months,
+        totales,
+        planAnual: {
+            fijo: planificado.fijo * 12,
+            variable: planificado.variable * 12,
+            ahorro: planificado.ahorro * 12
+        }
+    };
+}
+
+// Etiqueta legible de un método de pago ('' si no está indicado); la usa la exportación a Excel.
+function getMetodoPagoLabel(metodoPago) {
+    const metodo = METODOS_PAGO.find(m => m.value === normalizeMetodoPago(metodoPago));
+    return metodo ? metodo.label : '';
+}
+
+// Copia de la entry con el método de pago indicado; con '' se quita el campo (no se guarda vacío).
+function setMetodoPago(entry, metodoPago) {
+    const sinMetodo = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== 'metodoPago'));
+    return metodoPago ? { ...sinMetodo, metodoPago } : sinMetodo;
+}
+
 // --- Inline editing: parseo de datos desde inputs de fila -----------
 
 function parseEntryFromRow(values) {
@@ -487,7 +875,28 @@ if (typeof module !== 'undefined' && module.exports) {
         convertAmount,
         setDisplayConfig,
         getActiveFormat,
-        parseRateResponse
+        parseRateResponse,
+        GRUPOS,
+        METODOS_PAGO,
+        CATEGORY_META,
+        normalizeMetodoPago,
+        parseMetodoPagoLabel,
+        getMetodoPagoLabel,
+        getCategoryTipo,
+        setMetodoPago,
+        TIPO_EMOJI,
+        getCategoryEmoji,
+        getCategoryGrupo,
+        listFunds,
+        calculateFundStatus,
+        calculateFamilyMonth,
+        calculateAnnualPlan,
+        NOMBRES_MESES,
+        calculateFundQuota,
+        validateCustomCategory,
+        applyCustomCategoryExtras,
+        groupCategoriesForPlan,
+        calculateProgressPercent
     };
 }
 
@@ -524,4 +933,25 @@ if (typeof window !== 'undefined') {
     window.setDisplayConfig = setDisplayConfig;
     window.getActiveFormat = getActiveFormat;
     window.parseRateResponse = parseRateResponse;
+    window.GRUPOS = GRUPOS;
+    window.METODOS_PAGO = METODOS_PAGO;
+    window.CATEGORY_META = CATEGORY_META;
+    window.normalizeMetodoPago = normalizeMetodoPago;
+    window.parseMetodoPagoLabel = parseMetodoPagoLabel;
+    window.getMetodoPagoLabel = getMetodoPagoLabel;
+    window.getCategoryTipo = getCategoryTipo;
+    window.setMetodoPago = setMetodoPago;
+    window.TIPO_EMOJI = TIPO_EMOJI;
+    window.getCategoryEmoji = getCategoryEmoji;
+    window.getCategoryGrupo = getCategoryGrupo;
+    window.listFunds = listFunds;
+    window.calculateFundStatus = calculateFundStatus;
+    window.calculateFamilyMonth = calculateFamilyMonth;
+    window.calculateAnnualPlan = calculateAnnualPlan;
+    window.NOMBRES_MESES = NOMBRES_MESES;
+    window.calculateFundQuota = calculateFundQuota;
+    window.validateCustomCategory = validateCustomCategory;
+    window.applyCustomCategoryExtras = applyCustomCategoryExtras;
+    window.groupCategoriesForPlan = groupCategoriesForPlan;
+    window.calculateProgressPercent = calculateProgressPercent;
 }

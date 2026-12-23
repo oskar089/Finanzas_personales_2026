@@ -104,6 +104,13 @@
                         <label for="date" class="form-label">Fecha</label>
                         <input type="date" class="form-control" id="date" required>
                     </div>
+                    <div class="col-md-2">
+                        <label for="metodoPago" class="form-label">Método de pago</label>
+                        <select id="metodoPago" class="form-select">
+                            <option value="">Sin indicar</option>
+                            <!-- Efectivo y Banco se agregan desde JS (METODOS_PAGO) -->
+                        </select>
+                    </div>
                     <div class="col-12">
                         <button type="submit" class="btn btn-primary" id="btnSubmit">Guardar</button>
                         <button type="button" id="btnExportCSV" class="btn btn-outline-secondary">📊 Exportar Excel</button>
@@ -231,6 +238,246 @@
             </div>
         </section>
 
+        <!-- Presupuesto familiar: mensual, anual y fondos anuales (lo pinta src/family-budget-ui.js) -->
+        <section class="card shadow-sm mb-4" id="familyBudgetSection" aria-labelledby="familyBudgetTitle">
+            <div class="card-body">
+                <h2 class="h5 card-title mb-3" id="familyBudgetTitle">👨‍👩‍👧 Presupuesto familiar</h2>
+                <ul class="nav nav-tabs family-tabs mb-3" id="familyTabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link active" id="familyTabMensual" data-bs-toggle="tab" data-bs-target="#familyPaneMensual" role="tab" aria-controls="familyPaneMensual" aria-selected="true">📅 Mensual</button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" id="familyTabAnual" data-bs-toggle="tab" data-bs-target="#familyPaneAnual" role="tab" aria-controls="familyPaneAnual" aria-selected="false" tabindex="-1">🗓️ Anual</button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" id="familyTabFondos" data-bs-toggle="tab" data-bs-target="#familyPaneFondos" role="tab" aria-controls="familyPaneFondos" aria-selected="false" tabindex="-1">🐷 Fondos anuales</button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link" id="familyTabGuia" data-bs-toggle="tab" data-bs-target="#familyPaneGuia" role="tab" aria-controls="familyPaneGuia" aria-selected="false" tabindex="-1">📖 Guía</button>
+                    </li>
+                </ul>
+                <div class="tab-content">
+
+                    <!-- Pestaña Mensual -->
+                    <div class="tab-pane fade show active" id="familyPaneMensual" role="tabpanel" aria-labelledby="familyTabMensual" tabindex="0">
+                        <div class="row g-3 align-items-end mb-3">
+                            <div class="col-sm-6 col-md-3">
+                                <label for="familyMonth" class="form-label">Mes</label>
+                                <input type="month" id="familyMonth" class="form-control">
+                            </div>
+                            <div class="col-sm-6 col-md-9 text-sm-end">
+                                <button type="button" id="btnFamilyEditPlan" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#budgetModal">✏️ Editar plan</button>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-6 col-md-3">
+                                <div class="family-stat family-stat-ingresos">
+                                    <h3 class="h6 mb-1">💰 Ingresos</h3>
+                                    <p class="h5 mb-0 monto" id="familyIngresos"></p>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="family-stat family-stat-gastos">
+                                    <h3 class="h6 mb-1">💸 Gastos</h3>
+                                    <p class="h5 mb-0 monto" id="familyGastos"></p>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="family-stat family-stat-ahorro">
+                                    <h3 class="h6 mb-1">🐷 Ahorro</h3>
+                                    <p class="h5 mb-0 monto" id="familyAhorro"></p>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="family-stat family-stat-balance">
+                                    <h3 class="h6 mb-1">⚖️ Balance</h3>
+                                    <p class="h5 mb-0 monto" id="familyBalance"></p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <div class="family-group-card family-group-fijo h-100" id="familyGroupFijo">
+                                    <h3 class="h6">🏠 Gastos fijos</h3>
+                                    <p class="mb-1 small">Real <strong class="monto" id="familyFijoReal"></strong> de <span class="monto" id="familyFijoPlan"></span> planificado</p>
+                                    <div class="progress progress-thin mb-2">
+                                        <div class="progress-bar family-bar family-bar-fijo" id="familyFijoBar" role="progressbar" aria-label="Gastos fijos sobre lo planificado" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                                    </div>
+                                    <ul class="list-unstyled small mb-0 family-cat-list" id="familyFijoList"></ul>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="family-group-card family-group-variable h-100" id="familyGroupVariable">
+                                    <h3 class="h6">🛒 Gastos variables</h3>
+                                    <p class="mb-1 small">Real <strong class="monto" id="familyVariableReal"></strong> de <span class="monto" id="familyVariablePlan"></span> planificado</p>
+                                    <div class="progress progress-thin mb-2">
+                                        <div class="progress-bar family-bar family-bar-variable" id="familyVariableBar" role="progressbar" aria-label="Gastos variables sobre lo planificado" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                                    </div>
+                                    <ul class="list-unstyled small mb-0 family-cat-list" id="familyVariableList"></ul>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="family-group-card family-group-ahorro h-100" id="familyGroupAhorro">
+                                    <h3 class="h6">🐷 Ahorro</h3>
+                                    <p class="mb-1 small">Real <strong class="monto" id="familyAhorroReal"></strong> de <span class="monto" id="familyAhorroPlan"></span> planificado</p>
+                                    <div class="progress progress-thin mb-2">
+                                        <div class="progress-bar family-bar family-bar-ahorro" id="familyAhorroBar" role="progressbar" aria-label="Ahorro sobre lo planificado" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                                    </div>
+                                    <ul class="list-unstyled small mb-0 family-cat-list" id="familyAhorroList"></ul>
+                                </div>
+                            </div>
+                        </div>
+
+                        <h3 class="h6">💳 Forma de pago de los gastos</h3>
+                        <div class="d-flex flex-wrap gap-2 mb-3" id="familyMetodos">
+                            <span class="badge family-pago family-pago-efectivo">💵 Efectivo <span class="monto" id="familyPagoEfectivo"></span></span>
+                            <span class="badge family-pago family-pago-banco">🏦 Banco <span class="monto" id="familyPagoBanco"></span></span>
+                            <span class="badge family-pago family-pago-sin">❔ Sin indicar <span class="monto" id="familyPagoSinDefinir"></span></span>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <h3 class="h6 text-center">Gastos por categoría</h3>
+                                <canvas id="familyChartGastos" class="family-chart" aria-label="Gráfico de gastos por categoría del mes" role="img"></canvas>
+                                <p class="text-muted text-center small d-none" id="familyChartGastosEmpty">Sin gastos en este mes.</p>
+                            </div>
+                            <div class="col-md-4">
+                                <h3 class="h6 text-center">Ahorro por categoría</h3>
+                                <canvas id="familyChartAhorro" class="family-chart" aria-label="Gráfico de ahorro por categoría del mes" role="img"></canvas>
+                                <p class="text-muted text-center small d-none" id="familyChartAhorroEmpty">Sin ahorros en este mes.</p>
+                            </div>
+                            <div class="col-md-4">
+                                <h3 class="h6 text-center">Planificado vs Real</h3>
+                                <canvas id="familyChartPlan" class="family-chart" aria-label="Gráfico de lo planificado contra lo real por grupo" role="img"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Pestaña Anual -->
+                    <div class="tab-pane fade" id="familyPaneAnual" role="tabpanel" aria-labelledby="familyTabAnual" tabindex="0">
+                        <div class="row g-3 align-items-end mb-3">
+                            <div class="col-sm-6 col-md-3">
+                                <label for="familyYear" class="form-label">Año</label>
+                                <input type="number" id="familyYear" class="form-control" min="2000" max="2100" step="1">
+                            </div>
+                        </div>
+                        <div class="table-responsive mb-3">
+                            <table class="table table-sm table-hover align-middle family-annual-table">
+                                <caption class="small">Real de cada mes por grupo, totales del año y comparación con el plan anual (plan mensual × 12).</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Mes</th>
+                                        <th scope="col" class="text-end">💰 Ingresos</th>
+                                        <th scope="col" class="text-end">🏠 Fijos</th>
+                                        <th scope="col" class="text-end">🛒 Variables</th>
+                                        <th scope="col" class="text-end">🐷 Ahorro</th>
+                                        <th scope="col" class="text-end">⚖️ Balance</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="familyAnnualBody"></tbody>
+                                <tfoot id="familyAnnualFoot"></tfoot>
+                            </table>
+                        </div>
+                        <canvas id="familyChartAnual" class="family-chart-wide" aria-label="Gráfico anual de gastos fijos, variables, ahorro e ingresos por mes" role="img"></canvas>
+                    </div>
+
+                    <!-- Pestaña Fondos anuales -->
+                    <div class="tab-pane fade" id="familyPaneFondos" role="tabpanel" aria-labelledby="familyTabFondos" tabindex="0">
+                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                            <p class="small mb-0 family-fondos-intro">Para un gasto que se paga una vez al año (seguro, impuestos, cumpleaños...) apartá una cuota cada mes: cada aporte se apunta como un <strong>Ahorro</strong> con la categoría del fondo.</p>
+                            <button type="button" id="btnFamilyNewFund" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#categoriesModal">➕ Nuevo gasto anual</button>
+                        </div>
+
+                        <div id="familyFundsEmpty" class="family-empty text-center p-4 d-none">
+                            <p class="mb-1">🐷 Todavía no tenés fondos anuales.</p>
+                            <p class="small text-muted mb-0">Tocá <strong>➕ Nuevo gasto anual</strong>, escribí el nombre (por ejemplo "Cumpleaños familia"), marcá <em>Es un gasto anual</em> e indicá el monto anual y el mes de pago.</p>
+                        </div>
+
+                        <div id="familyFundsContent" class="d-none">
+                            <div class="table-responsive mb-3">
+                                <table class="table table-sm table-hover align-middle family-funds-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Fondo</th>
+                                            <th scope="col" class="text-end">Monto anual</th>
+                                            <th scope="col">Mes de pago</th>
+                                            <th scope="col" class="text-end">Cuota mensual</th>
+                                            <th scope="col" class="text-end">Ahorrado</th>
+                                            <th scope="col" class="text-end">Pagado</th>
+                                            <th scope="col" class="text-end">Saldo</th>
+                                            <th scope="col" class="text-end">Faltante</th>
+                                            <th scope="col" class="text-end">Cuota sugerida</th>
+                                            <th scope="col">Progreso</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="familyFundsBody"></tbody>
+                                </table>
+                            </div>
+
+                            <form id="familyFundSavingForm" class="family-fund-form row g-2 align-items-end" novalidate>
+                                <h3 class="h6 col-12 mb-0">✍️ Apuntar ahorro</h3>
+                                <div class="col-md-3">
+                                    <label for="familyFundSelect" class="form-label small mb-1">Fondo</label>
+                                    <select id="familyFundSelect" class="form-select" required></select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label for="familyFundAmount" class="form-label small mb-1">Monto a apartar</label>
+                                    <input type="number" id="familyFundAmount" class="form-control" step="0.01" min="0.01" required>
+                                </div>
+                                <div class="col-md-2">
+                                    <label for="familyFundDate" class="form-label small mb-1">Fecha del ahorro</label>
+                                    <input type="date" id="familyFundDate" class="form-control" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="familyFundMetodo" class="form-label small mb-1">Método de pago del ahorro</label>
+                                    <select id="familyFundMetodo" class="form-select"></select>
+                                </div>
+                                <div class="col-md-2">
+                                    <button type="submit" id="btnFamilyFundSave" class="btn btn-success w-100">💾 Apuntar</button>
+                                </div>
+                            </form>
+                            <p class="small text-muted mt-2 mb-0">💡 Cuando pagues el gasto real, cargalo como un <strong>Gasto</strong> normal con la misma categoría: se descuenta del saldo del fondo.</p>
+                        </div>
+                    </div>
+
+                    <!-- Pestaña Guía: resumen de los pasos clave (contenido fijo, sin datos del usuario) -->
+                    <div class="tab-pane fade" id="familyPaneGuia" role="tabpanel" aria-labelledby="familyTabGuia" tabindex="0">
+                        <p class="small mb-3">Los totales, las barras y los gráficos se calculan solos a partir de tus movimientos: corregí o agregá lo que necesites y todo se actualiza.</p>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">💳 1. Registrar con método de pago</h3>
+                                    <p class="small mb-0">En <strong>Cargar gasto</strong> elegí el tipo (💸 Gasto, 💰 Ingreso o 🏦 Ahorro), completá monto, categoría, descripción y fecha, y en <strong>Método de pago</strong> elegí Efectivo o Banco. Tocá <strong>Guardar</strong>. Después lo podés cambiar en la columna <strong>Pago</strong> de Movimientos.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">✏️ 2. Editar el plan del mes</h3>
+                                    <p class="small mb-0">En la pestaña <strong>Mensual</strong> tocá <strong>✏️ Editar plan</strong> y anotá el tope mensual de cada categoría (agrupadas en Fijos, Variables, Ahorro e Ingresos). La pestaña <strong>Anual</strong> lo multiplica por 12.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">🐷 3. Crear un gasto anual y apuntar el ahorro</h3>
+                                    <p class="small mb-0">En <strong>Fondos anuales</strong> tocá <strong>➕ Nuevo gasto anual</strong>, escribí el nombre, marcá <em>Es un gasto anual (fondo de ahorro)</em> e indicá monto anual y mes de pago. Cada mes, en <strong>✍️ Apuntar ahorro</strong>, elegí el fondo y el monto y tocá <strong>💾 Apuntar</strong>. El mes del pago, cargá el Gasto con esa misma categoría.</p>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="family-guia-paso">
+                                    <h3 class="h6">📝 4. Corregir una descripción</h3>
+                                    <p class="small mb-0">En <strong>Movimientos</strong> tocá ✏️ en la fila (o hacé doble clic en la celda), cambiá el texto y apretá Enter; Escape cancela. Las categorías no se renombran: creá una nueva en <strong>🏷️ Categorías</strong> y cambiá la categoría de cada movimiento.</p>
+                                </div>
+                            </div>
+                        </div>
+                        <a href="docs/MANUAL.md" id="familyGuiaManualLink" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener">📘 Abrir el manual completo<span class="visually-hidden"> (se abre en una pestaña nueva)</span></a>
+                    </div>
+
+                </div>
+            </div>
+        </section>
+
         <!-- Recomendaciones financieras -->
         <section class="card shadow-sm mb-4" id="recommendationsSection">
             <div class="card-body">
@@ -271,6 +518,7 @@
                                 <th>Categoría</th>
                                 <th>Descripción</th>
                                 <th class="text-end">Monto</th>
+                                <th>Pago</th>
                                 <th class="text-end">Acción</th>
                             </tr>
                         </thead>
@@ -414,19 +662,57 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="row g-2 mb-3">
+                    <div class="row g-2 mb-2">
                         <div class="col-md-4">
-                            <select id="newCatTipo" class="form-select">
+                            <select id="newCatTipo" class="form-select" aria-label="Tipo de categoría">
                                 <option value="expense">💸 Gasto</option>
                                 <option value="income">💰 Ingreso</option>
                             </select>
                         </div>
                         <div class="col-md-5">
-                            <input type="text" id="newCatName" class="form-control" maxlength="30" placeholder="Nombre de la categoría">
+                            <input type="text" id="newCatName" class="form-control" maxlength="30" placeholder="Nombre de la categoría" aria-label="Nombre de la categoría">
                         </div>
                         <div class="col-md-3">
                             <button type="button" id="btnAddCustomCat" class="btn btn-primary w-100">+ Agregar</button>
                         </div>
+                    </div>
+                    <!-- Campos opcionales: emoji, grupo y fondo anual (gasto que se paga una vez al año) -->
+                    <div class="row g-2 mb-2 align-items-end">
+                        <div class="col-md-3">
+                            <label for="newCatEmoji" class="form-label small mb-1">Emoji (opcional)</label>
+                            <input type="text" id="newCatEmoji" class="form-control" maxlength="8" placeholder="Ej: 🎂">
+                        </div>
+                        <div class="col-md-3" id="newCatGrupoGroup">
+                            <label for="newCatGrupo" class="form-label small mb-1">Grupo</label>
+                            <select id="newCatGrupo" class="form-select">
+                                <!-- Fijo / Variable / Ahorro se agregan desde JS (GRUPOS) -->
+                            </select>
+                        </div>
+                        <div class="col-md-6" id="newCatFondoGroup">
+                            <div class="form-check mb-2">
+                                <input type="checkbox" class="form-check-input" id="newCatEsFondo">
+                                <label class="form-check-label" for="newCatEsFondo">Es un gasto anual (fondo de ahorro)</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2 align-items-end d-none" id="newCatFondoFields">
+                        <div class="col-md-4">
+                            <label for="newCatMontoAnual" class="form-label small mb-1">Monto anual</label>
+                            <input type="number" id="newCatMontoAnual" class="form-control" min="0.01" step="0.01" placeholder="Ej: 1200">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="newCatMesPago" class="form-label small mb-1">Mes de pago</label>
+                            <select id="newCatMesPago" class="form-select">
+                                <!-- Enero..Diciembre (1..12) se agregan desde JS (NOMBRES_MESES) -->
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <p class="small mb-2 fondo-cuota" id="newCatCuota" aria-live="polite"></p>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mb-3 d-none" id="customCatEditActions">
+                        <button type="button" id="btnSaveCustomCatEdit" class="btn btn-success btn-sm">Guardar cambios</button>
+                        <button type="button" id="btnCancelCustomCatEdit" class="btn btn-outline-secondary btn-sm">Cancelar</button>
                     </div>
                     <h6 class="text-muted">💸 Gastos</h6>
                     <div id="customExpenseCats" class="mb-3"><!-- Se llena desde JS --></div>
@@ -715,6 +1001,7 @@
     <script src="src/toast.js"></script>
     <script src="src/ai-providers.js"></script>
     <script src="src/boot.js"></script>
+    <script src="src/family-budget-ui.js"></script>
     <script src="app.js"></script>
     <script src="src/bootstrap-ui.js"></script>
 </body>

@@ -6,6 +6,17 @@ A Progressive Web App to track personal finances (expenses, income and savings) 
 
 > **Note on the live demo:** AI features are optional. In the deployed version you can configure a remote provider (OpenAI, Gemini or Claude) from the AI settings; a local Ollama server only works when you run the app on your own machine.
 
+> **Spanish user manual: [docs/MANUAL.md](docs/MANUAL.md)** — step-by-step guide for the family (Spanish). A short version lives in the app, in the "📖 Guía" tab of the family budget card.
+
+## Family Budget (new)
+
+- **👨‍👩‍👧 Presupuesto familiar** card with four tabs: **Mensual** (fixed, variable and savings shown separately, real vs planned), **Anual** (12 months, yearly totals and plan × 12), **Fondos anuales** and **Guía**.
+- Monthly plan per category grouped into Fixed / Variable / Savings / Income ("✏️ Editar plan", reuses the category budgets).
+- Pastel doughnut and bar charts for expenses, savings and planned vs real.
+- **Payment method** (Efectivo / Banco) on every entry: chosen in the form and changeable from the "Pago" column of the table; exported/imported as the "Método de pago" Excel column (old files still import).
+- **Emoji per category**, new default expense categories (Servicios, Educación, Seguros, Impuestos, Mascotas, Ropa, Vacaciones, Regalos y cumpleaños) and custom categories with emoji, group and optional annual fund.
+- **Annual savings funds** for once-a-year expenses (insurance, taxes, birthdays...): monthly quota, saved / paid / balance / missing and suggested quota, with an "Apuntar ahorro" form.
+
 ## Features
 
 - Add expenses, income and savings with amount, category, subcategory, description and date.
@@ -93,8 +104,8 @@ npx vitest run        # unit + storage layer (jsdom + fake-indexeddb)
 npx playwright test   # E2E smoke (Chromium): setup de passphrase, alta de gasto y persistencia
 ```
 
-- **302 unit tests** covering pure functions in the `src/` layer (finance, storage, crypto, boot, ai-providers) and storage logic.
-- **1 E2E smoke test** (`e2e/smoke.spec.js`): first-run passphrase setup → add an expense → reload and unlock → verify persistence (IndexedDB + encryption).
+- **407+ unit tests** covering pure functions in the `src/` layer (finance, storage, crypto, boot, ai-providers) and storage logic.
+- **E2E tests** (`e2e/smoke.spec.js`, Playwright/Chromium): passphrase setup and persistence, recurring entries, AI settings, payment method, annual funds, family budget tabs (including a no-console/CSP-errors check) and the in-app guide.
 - CI runs both suites (`test.yml`); GitHub Pages deploy lives in `pages.yml`.
 
 ## Design Decisions

@@ -24,7 +24,7 @@ let filterSearch = '';      // búsqueda en descripción/categoría
 let inlineEditingId = null; // null = sin edición inline, string = ID de la fila en edición
 let inlineEditField = null; // null = edición de fila completa, string = campo individual
 let searchDebounceTimer = null;
-let customCategories = [];  // [{ nombre, tipo: 'expense'|'income', createdAt }] definidas por el usuario
+let customCategories = [];  // [{ nombre, tipo: 'expense'|'income', createdAt, emoji?, grupo?, fondo?: { montoAnual, mesPago } }] definidas por el usuario
 let aiSettings = null;      // configuración activa de IA (cargada desde storage)
 
 // --- Persistencia -------------------------------------------------
@@ -148,19 +148,196 @@ async function loadApplicationState() {
 
 // --- Modal gestionar categorías ------------------------------------
 
+// Nombre de la categoría personalizada que se está editando (null = alta de una nueva).
+let editingCustomCategoryName = null;
+
+// Controles del formulario de categorías personalizadas.
+function getCustomCategoryFormElements() {
+    return {
+        tipoSelect: document.getElementById('newCatTipo'),
+        nameInput: document.getElementById('newCatName'),
+        emojiInput: document.getElementById('newCatEmoji'),
+        grupoGroup: document.getElementById('newCatGrupoGroup'),
+        grupoSelect: document.getElementById('newCatGrupo'),
+        fondoGroup: document.getElementById('newCatFondoGroup'),
+        fondoCheckbox: document.getElementById('newCatEsFondo'),
+        fondoFields: document.getElementById('newCatFondoFields'),
+        montoAnualInput: document.getElementById('newCatMontoAnual'),
+        mesPagoSelect: document.getElementById('newCatMesPago'),
+        cuotaText: document.getElementById('newCatCuota'),
+        addButton: document.getElementById('btnAddCustomCat'),
+        editActions: document.getElementById('customCatEditActions')
+    };
+}
+
+// Etiqueta legible de un grupo ('fijo' -> 'Fijo').
+function formatGrupoLabel(grupo) {
+    return grupo ? grupo.charAt(0).toUpperCase() + grupo.slice(1) : '';
+}
+
+// Texto del fondo anual: "Fondo anual: <monto> en <mes> (cuota <x>/mes)".
+function describeCustomCategoryFund(fondo) {
+    const cuota = fmt(calculateFundQuota(fondo.montoAnual));
+    return `Fondo anual: ${fmt(fondo.montoAnual)} en ${NOMBRES_MESES[fondo.mesPago - 1]} (cuota ${cuota}/mes)`;
+}
+
+// Una categoría personalizada: emoji + nombre, grupo, fondo anual y botones editar/eliminar.
+function renderCustomCategoryItem(categoria, fondos) {
+    const nombre = escapeHTML(categoria.nombre);
+    const emoji = escapeHTML(getCategoryEmoji(categoria.nombre, categoria.tipo, customCategories));
+    const grupo = categoria.tipo === 'expense' ? getCategoryGrupo(categoria.nombre, 'expense', customCategories) : '';
+    const fondo = fondos.find(candidate => candidate.nombre === categoria.nombre);
+    const grupoBadge = grupo ? `<span class="badge grupo-badge grupo-${grupo}">${formatGrupoLabel(grupo)}</span>` : '';
+    const fondoDetalle = fondo ? `<span class="fondo-detalle small">${escapeHTML(describeCustomCategoryFund(fondo))}</span>` : '';
+    return `
+        <div class="custom-cat-item d-flex flex-wrap align-items-center gap-2 mb-2">
+            <span class="fw-semibold">${emoji} ${nombre}</span>
+            ${grupoBadge}
+            ${fondoDetalle}
+            <button type="button" class="btn btn-outline-secondary btn-sm ms-auto"
+                aria-label="Editar ${nombre}" data-edit-category="${nombre}">✏️ Editar</button>
+            <button type="button" class="btn-close btn-sm p-0 btn-close-xs"
+                 aria-label="Eliminar ${nombre}"
+                data-delete-category="${nombre}"></button>
+        </div>
+    `;
+}
+
 function renderCustomCategoryGroup(tipo) {
     const items = customCategories.filter(c => c.tipo === tipo);
     if (items.length === 0) {
         return '<p class="text-muted small mb-2">Sin categorías personalizadas.</p>';
     }
-    return items.map(c => `
-        <span class="badge text-bg-secondary me-1 mb-1 d-inline-flex align-items-center gap-1">
-            ${escapeHTML(c.nombre)}
-            <button type="button" class="btn-close btn-close-white btn-sm p-0 btn-close-xs"
-                 aria-label="Eliminar ${escapeHTML(c.nombre)}"
-                data-delete-category="${escapeHTML(c.nombre)}"></button>
-        </span>
-    `).join('');
+    const fondos = listFunds(customCategories);
+    return items.map(c => renderCustomCategoryItem(c, fondos)).join('');
+}
+
+// Llena los selects de grupo (GRUPOS) y mes de pago (NOMBRES_MESES, valores 1..12).
+function populateCustomCategorySelects() {
+    const { grupoSelect, mesPagoSelect } = getCustomCategoryFormElements();
+    grupoSelect.innerHTML = GRUPOS.map(grupo =>
+        `<option value="${grupo}"${grupo === 'variable' ? ' selected' : ''}>${formatGrupoLabel(grupo)}</option>`
+    ).join('');
+    mesPagoSelect.innerHTML = NOMBRES_MESES.map((mes, index) =>
+        `<option value="${index + 1}">${mes}</option>`
+    ).join('');
+}
+
+// Cuota mensual sugerida en vivo: monto anual / 12.
+function updateFondoCuotaPreview() {
+    const { montoAnualInput, cuotaText } = getCustomCategoryFormElements();
+    cuotaText.textContent = `Cuota mensual sugerida: ${fmt(calculateFundQuota(parseAmount(montoAnualInput.value)))}`;
+}
+
+// Grupo y fondo anual solo aplican a categorías de gasto; los campos del fondo, solo si está marcado.
+function updateCustomCategoryFormVisibility() {
+    const { tipoSelect, grupoGroup, fondoGroup, fondoCheckbox, fondoFields } = getCustomCategoryFormElements();
+    const esGasto = tipoSelect.value === 'expense';
+    grupoGroup.classList.toggle('d-none', !esGasto);
+    fondoGroup.classList.toggle('d-none', !esGasto);
+    fondoFields.classList.toggle('d-none', !(esGasto && fondoCheckbox.checked));
+    updateFondoCuotaPreview();
+}
+
+// Lee el formulario; grupo y fondo se ignoran si la categoría no es de gasto.
+function readCustomCategoryForm() {
+    const { tipoSelect, nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    const tipo = tipoSelect.value;
+    const esGasto = tipo === 'expense';
+    return {
+        nombre: nameInput.value.trim(),
+        tipo,
+        emoji: emojiInput.value.trim(),
+        grupo: esGasto ? grupoSelect.value : '',
+        fondo: esGasto && fondoCheckbox.checked
+            ? { montoAnual: parseAmount(montoAnualInput.value), mesPago: Number(mesPagoSelect.value) }
+            : null
+    };
+}
+
+// Muestra "+ Agregar" (alta) o "Guardar cambios"/"Cancelar" (edición).
+function showCustomCategoryEditMode(editando) {
+    const { tipoSelect, nameInput, addButton, editActions } = getCustomCategoryFormElements();
+    tipoSelect.disabled = editando;
+    nameInput.readOnly = editando;
+    addButton.classList.toggle('d-none', editando);
+    editActions.classList.toggle('d-none', !editando);
+}
+
+// Vuelve el formulario al modo alta con los campos vacíos (conserva el tipo elegido).
+function resetCustomCategoryForm() {
+    const { nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    editingCustomCategoryName = null;
+    nameInput.value = '';
+    emojiInput.value = '';
+    grupoSelect.value = 'variable';
+    fondoCheckbox.checked = false;
+    montoAnualInput.value = '';
+    mesPagoSelect.value = '1';
+    showCustomCategoryEditMode(false);
+    updateCustomCategoryFormVisibility();
+}
+
+// Carga una categoría personalizada en el formulario para editar emoji, grupo y fondo.
+// El nombre no se puede cambiar: los movimientos guardan la categoría por nombre.
+function startCustomCategoryEdit(nombre) {
+    const categoria = customCategories.find(c => c.nombre === nombre);
+    if (!categoria) return;
+    const { tipoSelect, nameInput, emojiInput, grupoSelect, fondoCheckbox, montoAnualInput, mesPagoSelect } = getCustomCategoryFormElements();
+    const fondo = listFunds([categoria])[0];
+    editingCustomCategoryName = categoria.nombre;
+    tipoSelect.value = categoria.tipo;
+    nameInput.value = categoria.nombre;
+    emojiInput.value = categoria.emoji || '';
+    grupoSelect.value = GRUPOS.includes(categoria.grupo) ? categoria.grupo : 'variable';
+    fondoCheckbox.checked = Boolean(fondo);
+    montoAnualInput.value = fondo ? String(fondo.montoAnual) : '';
+    mesPagoSelect.value = fondo ? String(fondo.mesPago) : '1';
+    showCustomCategoryEditMode(true);
+    updateCustomCategoryFormVisibility();
+    emojiInput.focus();
+}
+
+// Guarda los cambios de emoji, grupo y fondo de la categoría en edición (persist-first).
+async function saveCustomCategoryEdit() {
+    const nombre = editingCustomCategoryName;
+    const actual = customCategories.find(c => c.nombre === nombre);
+    if (!actual) {
+        resetCustomCategoryForm();
+        return;
+    }
+    const datos = readCustomCategoryForm();
+    const otrosNombres = getMergedCategories().filter(c => c.toLowerCase() !== nombre.toLowerCase());
+    const errors = validateCustomCategory({ ...datos, nombre: actual.nombre, tipo: actual.tipo }, otrosNombres);
+    if (errors.length > 0) {
+        toast.showError(errors.join(' '));
+        return;
+    }
+
+    const actualizada = applyCustomCategoryExtras(actual, datos);
+    const next = customCategories.map(c => (c === actual ? actualizada : c));
+    try {
+        await persistCustomCategories(next);
+    } catch (err) {
+        console.error('No se pudo actualizar la categoría.', err);
+        toast.showError('No se pudo actualizar la categoría.');
+        return;
+    }
+    // Solo se limpia el formulario si el guardado tuvo éxito.
+    customCategories = next;
+    resetCustomCategoryForm();
+    renderManageCategoriesModal();
+    refreshAfterCategoryChange();
+    toast.showSuccess(`Categoría "${nombre}" actualizada.`);
+}
+
+// Enter o botón: agrega una categoría nueva o guarda la edición en curso.
+function submitCustomCategoryForm() {
+    if (editingCustomCategoryName !== null) {
+        saveCustomCategoryEdit();
+    } else {
+        addCustomCategory();
+    }
 }
 
 function renderManageCategoriesModal() {
@@ -174,28 +351,20 @@ function renderManageCategoriesModal() {
 }
 
 async function addCustomCategory() {
-    const tipoSelect = document.getElementById('newCatTipo');
-    const nameInput = document.getElementById('newCatName');
-    const nombre = nameInput.value.trim();
-
-    if (!nombre) {
-        toast.showError('Escribí el nombre de la categoría.');
+    const datos = readCustomCategoryForm();
+    const { nombre } = datos;
+    const errors = validateCustomCategory(datos, getMergedCategories());
+    if (errors.length > 0) {
+        toast.showError(errors.join(' '));
         return;
     }
 
-    const duplicate = getMergedCategories().some(
-        c => c.toLowerCase() === nombre.toLowerCase()
-    );
-    if (duplicate) {
-        toast.showWarning(`La categoría "${nombre}" ya existe.`);
-        return;
-    }
-
-    const next = [...customCategories, {
+    // Emoji, grupo y fondo se guardan solo si se informaron (campos opcionales).
+    const next = [...customCategories, applyCustomCategoryExtras({
         nombre,
-        tipo: tipoSelect.value,
+        tipo: datos.tipo,
         createdAt: new Date().toISOString()
-    }];
+    }, datos)];
 
     try {
         await persistCustomCategories(next);
@@ -204,15 +373,16 @@ async function addCustomCategory() {
         toast.showError('No se pudo guardar la categoría.');
         return;
     }
-    // Solo se limpia el campo si el guardado tuvo éxito.
-    nameInput.value = '';
+    // Solo se limpian los campos si el guardado tuvo éxito.
     customCategories = next;
+    resetCustomCategoryForm();
     renderManageCategoriesModal();
     refreshAfterCategoryChange();
     toast.showSuccess(`Categoría "${nombre}" agregada.`);
 }
 
 async function deleteCustomCategory(nombre) {
+    if (!confirm(`¿Eliminar la categoría "${nombre}"? Los movimientos que ya la usan se conservan, pero pierden su emoji y su grupo.`)) return;
     const next = customCategories.filter(
         c => c.nombre.toLowerCase() !== nombre.toLowerCase()
     );
@@ -224,6 +394,10 @@ async function deleteCustomCategory(nombre) {
         return;
     }
     customCategories = next;
+    // Si se borró la categoría que se estaba editando, el formulario vuelve al modo alta.
+    if (editingCustomCategoryName !== null && editingCustomCategoryName.toLowerCase() === nombre.toLowerCase()) {
+        resetCustomCategoryForm();
+    }
     renderManageCategoriesModal();
     refreshAfterCategoryChange();
     toast.showSuccess(`Categoría "${nombre}" eliminada.`);
@@ -241,24 +415,59 @@ function setupManageCategoriesModal() {
 
     modalEl.addEventListener('shown.bs.modal', renderManageCategoriesModal);
 
+    populateCustomCategorySelects();
+    updateCustomCategoryFormVisibility();
+
+    // Al cerrar el modal se descarta una edición sin guardar.
+    function handleCategoriesModalHidden() {
+        if (editingCustomCategoryName !== null) {
+            resetCustomCategoryForm();
+        }
+    }
+
+    modalEl.addEventListener('hidden.bs.modal', handleCategoriesModalHidden);
+
     function handleBtnAddCustomCatClick() {
         addCustomCategory();
     }
 
     document.getElementById('btnAddCustomCat').addEventListener('click', handleBtnAddCustomCatClick);
 
-    // Enter en el input también agrega
+    // Enter en el input también agrega (o guarda la edición en curso)
     function handleNewCatNameKeydown(e) {
         if (e.key === 'Enter') {
             e.preventDefault();
-            addCustomCategory();
+            submitCustomCategoryForm();
         }
     }
 
     document.getElementById('newCatName').addEventListener('keydown', handleNewCatNameKeydown);
 
-    // Delegación de eventos para los botones eliminar
+    document.getElementById('newCatTipo').addEventListener('change', updateCustomCategoryFormVisibility);
+
+    // Un fondo anual se planifica como ahorro, pero su grupo es el del pago real
+    // (fijo o variable): lo apartado se apunta aparte como Ahorro.
+    function handleNewCatEsFondoChange() {
+        updateCustomCategoryFormVisibility();
+    }
+
+    document.getElementById('newCatEsFondo').addEventListener('change', handleNewCatEsFondoChange);
+    document.getElementById('newCatMontoAnual').addEventListener('input', updateFondoCuotaPreview);
+
+    function handleBtnSaveCustomCatEditClick() {
+        saveCustomCategoryEdit();
+    }
+
+    document.getElementById('btnSaveCustomCatEdit').addEventListener('click', handleBtnSaveCustomCatEditClick);
+    document.getElementById('btnCancelCustomCatEdit').addEventListener('click', resetCustomCategoryForm);
+
+    // Delegación de eventos para los botones editar y eliminar
     function handleCustomCategoryListClick(e) {
+        const editBtn = e.target.closest('[data-edit-category]');
+        if (editBtn) {
+            startCustomCategoryEdit(editBtn.getAttribute('data-edit-category'));
+            return;
+        }
         const btn = e.target.closest('[data-delete-category]');
         if (btn) {
             deleteCustomCategory(btn.getAttribute('data-delete-category'));
@@ -738,12 +947,11 @@ const RESET_CONFIRM_WORD = 'BORRAR';
 
 // Etiquetas legibles de cada tipo de movimiento (la usan la exportación y la importación a Excel).
 const TIPO_LABELS = { expense: 'Gasto', income: 'Ingreso', savings: 'Ahorro' };
-const TIPO_ICONS = { expense: '💸', income: '💰', savings: '🏦' };
 
 // Texto del badge de un tipo (ícono + etiqueta); un tipo desconocido se muestra como gasto.
-function tipoBadgeText(tipo) {
+function formatTipoBadge(tipo) {
     const key = TIPO_LABELS[tipo] ? tipo : 'expense';
-    return `${TIPO_ICONS[key]} ${TIPO_LABELS[key]}`;
+    return `${TIPO_EMOJI[key]} ${TIPO_LABELS[key]}`;
 }
 // Largo mínimo de la contraseña (el mismo que exige la capa criptográfica).
 const MIN_PASSPHRASE_LENGTH = 8;
@@ -948,7 +1156,9 @@ async function autoCategorize() {
 
 // --- Alta, edición y baja ---------------------------------------------------------
 
-async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, recurringId }) {
+async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, recurringId, metodoPago }) {
+    // El método de pago es opcional: solo se guarda si es 'efectivo' o 'banco'.
+    const metodo = normalizeMetodoPago(metodoPago);
     const newEntry = {
         id: generateId(),
         tipo,
@@ -957,7 +1167,8 @@ async function addEntry({ tipo, monto, categoria, subcategoria, descripcion, fec
         subcategoria: subcategoria || '',
         descripcion: descripcion.trim(),
         fecha,
-        ...(recurringId ? { recurringId } : {})
+        ...(recurringId ? { recurringId } : {}),
+        ...(metodo ? { metodoPago: metodo } : {})
     };
     // Persist-first: el array nuevo se persiste ANTES de elegirse en memoria.
     return enqueueWrite(async () => {
@@ -990,6 +1201,42 @@ async function deleteEntry(id) {
     });
 }
 
+// --- Método de pago -------------------------------------------------
+
+// Opciones del select de método de pago ("Sin indicar" + METODOS_PAGO), con la elegida marcada.
+function renderMetodoPagoOptions(selected) {
+    const actual = normalizeMetodoPago(selected);
+    const sinIndicar = `<option value=""${actual ? '' : ' selected'}>Sin indicar</option>`;
+    return sinIndicar + METODOS_PAGO.map(m =>
+        `<option value="${escapeHTML(m.value)}"${m.value === actual ? ' selected' : ''}>${escapeHTML(m.emoji)} ${escapeHTML(m.label)}</option>`
+    ).join('');
+}
+
+// Guarda al instante el método de pago elegido en la tabla (persist-first, como el resto).
+async function saveEntryMetodoPago(entryId, metodoPago) {
+    const metodo = normalizeMetodoPago(metodoPago);
+    await enqueueWrite(async () => {
+        const next = entries.map(e => (e.id === entryId ? setMetodoPago(e, metodo) : e));
+        try {
+            await saveToStorage(next);
+            entries = next;
+            render();
+        } catch (err) {
+            // entries conserva el valor previo; el re-render devuelve el select a lo guardado.
+            console.error('No se pudo guardar el método de pago.', err);
+            toast.showError('No se pudo guardar el movimiento. Tu cambio NO se guardó.');
+            render();
+        }
+    });
+}
+
+// --- Emoji por categoría --------------------------------------------
+
+// Texto visible de una categoría con su emoji delante (ya escapado para HTML).
+function formatCategoryWithEmoji(categoria, tipo) {
+    return `${escapeHTML(getCategoryEmoji(categoria, tipo, customCategories))} ${escapeHTML(categoria)}`;
+}
+
 // --- Filtros ------------------------------------------------------
 
 function getFilteredEntries() {
@@ -1008,7 +1255,8 @@ function renderCategories() {
     const datalist = document.getElementById('categoryList');
     const filterSelect = document.getElementById('filterCategory');
     const cats = getMergedCategories();
-    const options = cats.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join('');
+    // El value queda con el nombre plano (filtros y storage no cambian); el texto lleva el emoji.
+    const options = cats.map(c => `<option value="${escapeHTML(c)}">${formatCategoryWithEmoji(c, getCategoryTipo(c, customCategories))}</option>`).join('');
     datalist.innerHTML = options;
     // El filtro de categoría arranca con la opción "Todas"
     filterSelect.innerHTML = '<option value="">Todas</option>' + options;
@@ -1096,7 +1344,7 @@ function renderEditableCell(entry, field, value) {
     if (field === 'tipo') {
         const options = Object.keys(TIPO_LABELS).map(val => ({
             val,
-            label: tipoBadgeText(val),
+            label: formatTipoBadge(val),
             sel: entry.tipo === val ? ' selected' : ''
         }));
         const opts = options.map(o => `<option value="${o.val}"${o.sel}>${o.label}</option>`).join('');
@@ -1168,7 +1416,7 @@ function renderTable() {
     tbody.innerHTML = sorted.map(e => {
         const isIncome = e.tipo === 'income';
         const badgeClass = isIncome ? 'bg-success' : e.tipo === 'savings' ? 'bg-warning text-dark' : 'bg-danger';
-        const badgeText = tipoBadgeText(e.tipo);
+        const badgeText = formatTipoBadge(e.tipo);
         const montoClass = isIncome ? 'text-success fw-bold' : 'monto';
 
         // Determinar si esta fila está en modo edición inline
@@ -1177,13 +1425,14 @@ function renderTable() {
         const isRowEdit = isInlineEditing && inlineEditField === null;
 
         // Badge de presupuesto para gastos
-        let catBadge = `<span class="badge bg-secondary">${escapeHTML(e.categoria)}</span>`;
+        const catText = formatCategoryWithEmoji(e.categoria, e.tipo);
+        let catBadge = `<span class="badge bg-secondary">${catText}</span>`;
         if (!isIncome && budgetMap[e.categoria]) {
             const bp = budgetMap[e.categoria];
             let badgeCls = 'bg-success';
             if (bp.estado === 'advertencia') badgeCls = 'bg-warning text-dark';
             else if (bp.estado === 'excedido') badgeCls = 'bg-danger';
-            catBadge = `<span class="badge ${badgeCls}" title="${bp.porcentaje}% usado">${escapeHTML(e.categoria)}</span>`;
+            catBadge = `<span class="badge ${badgeCls}" title="${bp.porcentaje}% usado">${catText}</span>`;
         }
 
         // Subcategoría badge
@@ -1222,6 +1471,11 @@ function renderTable() {
         // Clases para celdas en modo edición inline
         const editCls = isInlineEditing ? ' inline-editing' : '';
 
+        // Celda de método de pago: select que guarda al cambiar, con fondo pastel según el método
+        const metodo = normalizeMetodoPago(e.metodoPago);
+        const metodoCls = metodo ? ` metodo-pago-${metodo}` : '';
+        const pagoCell = `<select class="form-select form-select-sm metodo-pago-select${metodoCls}" data-entry-id="${escapeHTML(e.id)}" aria-label="Método de pago de ${escapeHTML(e.descripcion || e.categoria || e.fecha)}">${renderMetodoPagoOptions(metodo)}</select>`;
+
         return `
         <tr data-entry-id="${escapeHTML(e.id)}">
             <td class="${isInlineEditing ? 'inline-editing' : ''}">${fechaCell}</td>
@@ -1229,6 +1483,7 @@ function renderTable() {
             <td>${catCell}${subCell ? ' ' + subCell : ''}</td>
             <td>${descCell}</td>
             <td class="text-end ${montoClass}${editCls}">${montoCell}</td>
+            <td>${pagoCell}</td>
             <td class="text-end">
                 <button class="btn btn-sm btn-outline-primary me-1" data-id="${escapeHTML(e.id)}" data-action="edit" aria-label="Editar movimiento">
                     ✏️
@@ -1367,6 +1622,7 @@ function toggleDarkMode() {
     applyDarkMode(dark);
     // Re-render charts con nuevos colores
     renderCharts();
+    renderFamilyBudget();
 }
 
 // --- Render: Dashboard ----------------------------------------------
@@ -1691,20 +1947,49 @@ function setupBudgetModal() {
     const formFields = document.getElementById('budgetFormFields');
     const saveBtn = document.getElementById('btnSaveBudgets');
 
-    // Llenar formulario con todas las categorías vigentes (se reconstruye al abrir
-    // el modal para reflejar categorías creadas o borradas y presupuestos actuales)
-    function fillBudgetForm() {
-        const allCats = getMergedCategories();
-        formFields.innerHTML = allCats.map((cat, index) => {
-            const value = budgets[cat] || '';
-            return `
+    // Input del presupuesto de una categoría (el id budget-<índice> sigue el orden de getMergedCategories).
+    function renderBudgetInput(cat, index) {
+        const value = budgets[cat] || '';
+        return `
             <div class="col-md-6">
-                <label class="form-label" for="budget-${index}">${escapeHTML(cat)}</label>
+                <label class="form-label" for="budget-${index}">${formatCategoryWithEmoji(cat, getCategoryTipo(cat, customCategories))}</label>
                 <div class="input-group">
                     <span class="input-group-text">€</span>
                     <input type="number" id="budget-${index}" class="form-control budget-input" data-category="${escapeHTML(cat)}" step="0.01" min="0" value="${value}" placeholder="Sin límite">
                 </div>
             </div>`;
+    }
+
+    // Un fondo anual no lleva input: su ahorro se planifica con la cuota mensual del fondo.
+    function renderBudgetFundHint(fondo) {
+        return `
+            <div class="col-md-6">
+                <p class="small mb-0 fondo-detalle">${escapeHTML(fondo.emoji)} ${escapeHTML(fondo.nombre)}: se planifica con su cuota de ${fmt(calculateFundQuota(fondo.montoAnual))}/mes (pestaña Fondos anuales).</p>
+            </div>`;
+    }
+
+    // Llenar formulario con todas las categorías vigentes (se reconstruye al abrir
+    // el modal para reflejar categorías creadas o borradas y presupuestos actuales),
+    // agrupadas bajo Fijos / Variables / Ahorro / Ingresos.
+    function fillBudgetForm() {
+        const allCats = getMergedCategories();
+        const fondos = listFunds(customCategories);
+        const grupos = groupCategoriesForPlan(allCats, customCategories);
+        const secciones = [
+            { clave: 'fijo', titulo: '🏠 Fijos' },
+            { clave: 'variable', titulo: '🛒 Variables' },
+            { clave: 'ahorro', titulo: '🐷 Ahorro' },
+            { clave: 'ingresos', titulo: '💰 Ingresos' }
+        ];
+        formFields.innerHTML = secciones.map(({ clave, titulo }) => {
+            const campos = grupos[clave].map(cat => {
+                const fondo = fondos.find(f => f.nombre === cat);
+                return fondo ? renderBudgetFundHint(fondo) : renderBudgetInput(cat, allCats.indexOf(cat));
+            }).join('');
+            const vacio = '<p class="small text-muted mb-0">Sin categorías en este grupo (podés crearlas en 🏷️ Categorías).</p>';
+            return `
+            <div class="col-12"><h6 class="budget-group-title grupo-${clave} mb-0">${titulo}</h6></div>
+            ${campos || `<div class="col-12">${vacio}</div>`}`;
         }).join('');
     }
     document.getElementById('budgetModal').addEventListener('show.bs.modal', fillBudgetForm);
@@ -1712,11 +1997,15 @@ function setupBudgetModal() {
     // Guardar
     async function saveBudgets() {
         const inputs = [...document.querySelectorAll('.budget-input')];
-        const newBudgets = Object.fromEntries(
-            inputs
+        // Los fondos no tienen input: se conserva su presupuesto previo para no perderlo al guardar.
+        const nombresFondos = listFunds(customCategories).map(fondo => fondo.nombre);
+        const presupuestosFondos = Object.entries(budgets).filter(([cat]) => nombresFondos.includes(cat));
+        const newBudgets = Object.fromEntries([
+            ...presupuestosFondos,
+            ...inputs
                 .filter(input => input.value && parseAmount(input.value) > 0)
                 .map(input => [input.dataset.category, parseAmount(input.value)])
-        );
+        ]);
         try {
             await storage.saveBudgets(newBudgets);
             budgets = newBudgets;
@@ -1763,6 +2052,7 @@ async function checkAndGenerateRecurring() {
     const today = now.getDate();
     let markersChanged = false;
 
+    // Se usa push a propósito: los await del bucle obligan a procesar cada recurrente en orden.
     const updated = [];
     for (const r of recurring) {
         let allSaved = true;
@@ -1810,7 +2100,7 @@ function renderRecurring() {
     emptyEl.classList.add('d-none');
     container.innerHTML = recurring.map(r => {
         const tipoBadge = r.tipo === 'income' ? 'bg-success' : 'bg-danger';
-        const tipoText = tipoBadgeText(r.tipo);
+        const tipoText = formatTipoBadge(r.tipo);
         const activoBadge = r.activo ? 'bg-success' : 'bg-secondary';
         const activoText = r.activo ? 'Activo' : 'Inactivo';
 
@@ -1916,6 +2206,25 @@ function setupRecurringModal() {
 
 // --- Render principal ---------------------------------------------
 
+// Presupuesto familiar (src/family-budget-ui.js): recibe el estado en memoria y los helpers por argumento.
+function renderFamilyBudget() {
+    familyBudgetUI.render(
+        { entries, customCategories, budgets },
+        {
+            fmt,
+            Chart: window.Chart,
+            finance: {
+                GRUPOS, METODOS_PAGO, NOMBRES_MESES,
+                calculateFamilyMonth, calculateAnnualPlan, calculateFundStatus, calculateProgressPercent,
+                listFunds, getCategoryEmoji, validateEntry, escapeHTML, todayISO
+            },
+            addEntry,
+            showError: toast.showError,
+            showSuccess: toast.showSuccess
+        }
+    );
+}
+
 function render() {
     renderTable();
     renderSummary();
@@ -1924,6 +2233,7 @@ function render() {
     renderTrendChart();
     renderRecurring();
     renderCharts();
+    renderFamilyBudget();
 }
 
 // --- Exportar a Excel (XLSX) ----------------------------------------------
@@ -1953,7 +2263,9 @@ function exportXLSX() {
         'Categoría': sanitize(e.categoria),
         'Subcategoría': sanitize(e.subcategoria || ''),
         'Descripción': sanitize(e.descripcion),
-        'Monto': Number(e.monto)
+        'Monto': Number(e.monto),
+        // Columna nueva al final: los Excel viejos (sin ella) se siguen importando igual.
+        'Método de pago': getMetodoPagoLabel(e.metodoPago)
     }));
 
     // Agregar fila de totales
@@ -1964,7 +2276,8 @@ function exportXLSX() {
         'Categoría': 'TOTALES',
         'Subcategoría': '',
         'Descripción': `Ingresos: ${formatAmount(totals.totalIncome, { currency: 'EUR' })} | Gastos: ${formatAmount(totals.totalExpenses, { currency: 'EUR' })} | Ahorros: ${formatAmount(totals.totalSavings, { currency: 'EUR' })}`,
-        'Monto': totals.balance
+        'Monto': totals.balance,
+        'Método de pago': ''
     };
 
     const ws = XLSX.utils.json_to_sheet([...rows, {}, totalsRow]);
@@ -1976,7 +2289,8 @@ function exportXLSX() {
         { wch: 18 },  // Categoría
         { wch: 18 },  // Subcategoría
         { wch: 30 },  // Descripción
-        { wch: 14 }   // Monto
+        { wch: 14 },  // Monto
+        { wch: 14 }   // Método de pago
     ];
 
     const wb = XLSX.utils.book_new();
@@ -2022,15 +2336,20 @@ function importXLSX(file) {
             const candidates = rows
                 // Saltar filas vacías o de totales
                 .filter(row => row.Fecha || row.Tipo)
-                .map(row => ({
-                    id: generateId(),
-                    fecha: String(row.Fecha || ''),
-                    tipo: tipoMap[row.Tipo] || row.Tipo || 'expense',
-                    categoria: String(row['Categoría'] || row.Categoria || ''),
-                    subcategoria: String(row['Subcategoría'] || row.Subcategoria || ''),
-                    descripcion: String(row['Descripción'] || row.Descripcion || ''),
-                    monto: parseAmount(row.Monto || row.monto || 0)
-                }));
+                .map(row => {
+                    // Columna opcional: si no existe (Excel viejo) la entry queda igual que antes.
+                    const metodo = parseMetodoPagoLabel(row['Método de pago'] || row['Metodo de pago']);
+                    return {
+                        id: generateId(),
+                        fecha: String(row.Fecha || ''),
+                        tipo: tipoMap[row.Tipo] || row.Tipo || 'expense',
+                        categoria: String(row['Categoría'] || row.Categoria || ''),
+                        subcategoria: String(row['Subcategoría'] || row.Subcategoria || ''),
+                        descripcion: String(row['Descripción'] || row.Descripcion || ''),
+                        monto: parseAmount(row.Monto || row.monto || 0),
+                        ...(metodo ? { metodoPago: metodo } : {})
+                    };
+                });
 
             const incoming = candidates.filter(normalized => validateEntry({
                 tipo: normalized.tipo,
@@ -2107,8 +2426,12 @@ async function init() {
         aiSettings = null;
         document.getElementById('aiApiKey').value = '';
         document.getElementById('budgetFormFields').innerHTML = '';
+        document.getElementById('categoryList').innerHTML = '';
+        document.getElementById('filterCategory').innerHTML = '<option value="">Todas</option>';
         document.getElementById('recommendationsList').innerHTML = '';
         render();
+        // Presupuesto familiar: sin montos ni nombres en pantalla y sin gráficos vivos.
+        familyBudgetUI.clear();
 
         // Re-prompt de unlock (DE4): recién tras desbloquear se recargan los
         // datos, replicando la carga del boot inicial.
@@ -2131,6 +2454,9 @@ async function init() {
 
     // Cargar categorías en los <select>
     renderCategories();
+
+    // Opciones del select de método de pago del formulario (desde METODOS_PAGO)
+    document.getElementById('metodoPago').innerHTML = renderMetodoPagoOptions('');
 
     // Modo oscuro inicial
     applyDarkMode(loadDarkMode());
@@ -2155,6 +2481,7 @@ async function init() {
         const subcategoria = document.getElementById('subcategory').value;
         const descripcion = document.getElementById('description').value;
         const fecha = document.getElementById('date').value;
+        const metodoPago = document.getElementById('metodoPago').value;
 
         const errors = validateEntry({ tipo, monto, categoria, descripcion, fecha });
         if (errors.length > 0) {
@@ -2163,11 +2490,12 @@ async function init() {
         }
 
         // Solo se limpia el formulario si el guardado tuvo éxito: ante un fallo se conserva lo escrito.
-        const saved = await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha });
+        const saved = await addEntry({ tipo, monto, categoria, subcategoria, descripcion, fecha, metodoPago });
         if (!saved) return;
 
         form.reset();
         document.getElementById('date').value = todayISO();
+        document.getElementById('metodoPago').value = '';
         document.getElementById('tipoExpense').checked = true;
     }
 
@@ -2336,7 +2664,7 @@ async function init() {
 
         // Determinar qué campo se hizo doble clic
         const cellIndex = Array.from(tr.children).indexOf(td);
-        // Índices: 0=fecha, 1=tipo, 2=categoría, 3=descripción, 4=monto, 5=acción
+        // Índices: 0=fecha, 1=tipo, 2=categoría, 3=descripción, 4=monto, 5=pago (select propio), 6=acción
         const fieldMap = { 0: 'fecha', 1: 'tipo', 2: 'categoria', 3: 'descripcion', 4: 'monto' };
         const field = fieldMap[cellIndex];
 
@@ -2414,6 +2742,15 @@ async function init() {
     }
 
     document.getElementById('expensesTable').addEventListener('change', handleExpensesTableChange);
+
+    // Guardar al instante el método de pago elegido en una fila
+    function handleMetodoPagoSelectChange(e) {
+        const select = e.target.closest('.metodo-pago-select');
+        if (!select) return;
+        saveEntryMetodoPago(select.dataset.entryId, select.value);
+    }
+
+    document.getElementById('expensesTable').addEventListener('change', handleMetodoPagoSelectChange);
 
     // Modo oscuro
     document.getElementById('btnDarkMode').addEventListener('click', toggleDarkMode);

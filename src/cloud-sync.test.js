@@ -146,6 +146,36 @@ describe('secure backup UI orchestration', () => {
         expect(reload).not.toHaveBeenCalled();
     });
 
+    it('ignores a second confirm click while the passphrase is still being verified', async () => {
+        const verification = createDeferred();
+        storage.verifyBackupPassphrase.mockReturnValue(verification.promise);
+        await cloudSync.handlePickedFile(createFile());
+        document.getElementById('importPassphrase').value = 'backup passphrase';
+
+        const first = document.getElementById('btnConfirmImport').onclick();
+        document.getElementById('importPassphrase').value = 'backup passphrase';
+        const second = await document.getElementById('btnConfirmImport').onclick();
+
+        expect(second).toEqual({ ok: false, busy: true });
+        verification.resolve(true);
+        await first;
+        expect(storage.verifyBackupPassphrase).toHaveBeenCalledOnce();
+        expect(storage.importAll).toHaveBeenCalledOnce();
+    });
+
+    it('allows confirming again after a wrong passphrase', async () => {
+        await cloudSync.handlePickedFile(createFile());
+        storage.verifyBackupPassphrase.mockResolvedValueOnce(false);
+        document.getElementById('importPassphrase').value = 'wrong passphrase';
+        await document.getElementById('btnConfirmImport').onclick();
+
+        document.getElementById('importPassphrase').value = 'right passphrase';
+        const result = await document.getElementById('btnConfirmImport').onclick();
+
+        expect(result).toEqual({ ok: true });
+        expect(storage.importAll).toHaveBeenCalledOnce();
+    });
+
     it('does not start the import without a passphrase', async () => {
         await cloudSync.handlePickedFile(createFile());
 

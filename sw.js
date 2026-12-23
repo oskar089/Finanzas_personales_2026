@@ -5,7 +5,7 @@
 // Cache-first para CDN (no cambian y tienen SRI).
 // =====================================================================
 
-const CACHE_NAME = 'finanzas-v10';
+const CACHE_NAME = 'finanzas-v11';
 // Rutas relativas: en GitHub Pages el sitio se sirve en un subpath
 // (https://<user>.github.io/<repo>/), y los assets absolutos con "/" romperían.
 const ASSETS = [
@@ -16,6 +16,7 @@ const ASSETS = [
     './src/finance.js',
     './src/crypto.js',
     './src/boot.js',
+    './src/family-budget-ui.js',
     './src/storage.js',
     './src/cloud-sync.js',
     './src/toast.js',
